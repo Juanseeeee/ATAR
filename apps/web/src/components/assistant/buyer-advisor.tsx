@@ -20,6 +20,7 @@ import {
   type AdvisorRanking,
   type AdvisorState,
   type AdvisorSupplierRecord,
+  type AdvisorSupplierSellersRecord,
   type AdvisorTurnRecord,
   type LocalityRecord,
 } from '@/lib/atar-api';
@@ -533,9 +534,9 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
         token,
       );
       markSent(entryId, result.requestId);
-      const reply = `Listo, le mandé tu pedido a ${choice.sellerName} de ${choice.supplierName}. Lo vas a ver como enviado hasta que te confirme precio y plazo; te aviso cuando responda.`;
+      const reply = `Listo, le mandé tu pedido a ${choice.sellerName} de ${choice.supplierName}, con el PDF, por el chat. Cuando te confirme precio y plazo lo aceptás y queda como orden.`;
       append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
-      void voice.speak(reply);
+      router.push(messagesHref(result));
     } catch (caught) {
       setError(errorText(caught, 'No pude enviar el pedido. Probá de nuevo.'));
     } finally {
@@ -543,7 +544,17 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     }
   }
 
-  async function requestQuotes(entryId: string, suppliers: AdvisorSupplierRecord[]) {
+  async function loadSupplierSellers(supplierIds: string[]) {
+    if (!token) return [];
+    try {
+      return await atarApi.advisorSupplierSellers(supplierIds, token);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude ver los vendedores de esas empresas. Probá de nuevo.'));
+      return null;
+    }
+  }
+
+  async function requestQuotes(entryId: string, suppliers: AdvisorSupplierRecord[], sellers: SellerChoice[]) {
     const lines = stateRef.current.lines;
     if (!lines.length || !suppliers.length || !token || busy) return;
     voice.stopSpeaking();
@@ -554,6 +565,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
         {
           lines: lines.map(toRecord),
           supplierCompanyIds: suppliers.map((supplier) => supplier.id),
+          sellers,
           localityId: stateRef.current.location?.localityId,
           buyerSaid: buyerSaid(),
         },
@@ -561,9 +573,9 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       );
       markSent(entryId, result.requestId);
       const count = result.recipients.length;
-      const reply = `Listo, le pedí cotización a ${count === 1 ? result.recipients[0].supplierName : `${count} proveedores`}. Cada vendedor puede cotizar todo o algunos renglones; cuando respondan los comparás y elegís.`;
+      const reply = `Listo, le pedí cotización a ${count === 1 ? result.recipients[0].supplierName : `${count} proveedores`}: a cada vendedor le llegó el pedido en PDF por el chat. Cuando coticen, los comparás y elegís.`;
       append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
-      void voice.speak(reply);
+      router.push(messagesHref(result));
     } catch (caught) {
       setError(errorText(caught, 'No pude enviar el pedido de cotización. Probá de nuevo.'));
     } finally {
@@ -765,7 +777,8 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
                 onEditLines={(lines) => editLines(entry.id, lines)}
                 onOpenQuotes={() => void openQuotes()}
                 onOpenSellers={() => void openMySellers()}
-                onRequestQuotes={(suppliers) => void requestQuotes(entry.id, suppliers)}
+                onRequestQuotes={(suppliers, sellers) => void requestQuotes(entry.id, suppliers, sellers)}
+                onLoadSellers={loadSupplierSellers}
                 onSendToSeller={(choice) => void sendToSeller(entry.id, choice)}
                 onChooseRanking={(ranking) => void chooseRanking(ranking)}
                 onContact={startContact}
@@ -879,6 +892,7 @@ function EntryView({
   onOpenQuotes,
   onOpenSellers,
   onRequestQuotes,
+  onLoadSellers,
   onSendToSeller,
   onChooseRanking,
   onPickLocation,
@@ -895,7 +909,8 @@ function EntryView({
   onEditLines: (lines: AdvisorLineView[]) => void;
   onOpenQuotes: () => void;
   onOpenSellers: () => void;
-  onRequestQuotes: (suppliers: AdvisorSupplierRecord[]) => void;
+  onRequestQuotes: (suppliers: AdvisorSupplierRecord[], sellers: SellerChoice[]) => void;
+  onLoadSellers: (supplierIds: string[]) => Promise<AdvisorSupplierSellersRecord[] | null>;
   onSendToSeller: (choice: AdvisorBuyerSellerRecord) => void;
   onChooseRanking: (ranking: AdvisorRanking) => void;
   onPickLocation: (locality: LocalityRecord, remember: boolean) => void;
@@ -935,6 +950,7 @@ function EntryView({
         <SuppliersCard
           busy={busy}
           onContact={(supplier) => onContact(supplier, entry.message)}
+          onLoadSellers={onLoadSellers}
           onRequestQuotes={onRequestQuotes}
           ranking={entry.ranking}
           sent={Boolean(entry.sentRequestId)}
@@ -1373,6 +1389,14 @@ function SupplierLogo({ name, logoUrl }: { name: string; logoUrl: string | null 
   return <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-[14px] font-bold text-white">{initials || '?'}</span>;
 }
 
+type SellerChoice = { supplierCompanyId: string; sellerUserId: string };
+
+/** Mensajes: el chat con el vendedor si fue a uno solo; si no, la bandeja. */
+function messagesHref(result: AdvisorDispatchRecord) {
+  const chats = result.recipients.map((recipient) => recipient.conversationId).filter(Boolean);
+  return chats.length === 1 ? `/dashboard/comprador/mensajes?c=${chats[0]}` : '/dashboard/comprador/mensajes';
+}
+
 function SuppliersCard({
   ranking,
   suppliers,
@@ -1380,19 +1404,59 @@ function SuppliersCard({
   sent,
   onContact,
   onRequestQuotes,
+  onLoadSellers,
 }: {
   ranking: AdvisorRanking;
   suppliers: AdvisorSupplierRecord[];
   busy: boolean;
   sent: boolean;
   onContact: (supplier: { id: string; name: string; sellers: string[] }) => void;
-  onRequestQuotes: (suppliers: AdvisorSupplierRecord[]) => void;
+  onRequestQuotes: (suppliers: AdvisorSupplierRecord[], sellers: SellerChoice[]) => void;
+  onLoadSellers: (supplierIds: string[]) => Promise<AdvisorSupplierSellersRecord[] | null>;
 }) {
+  // Empresas con más de un vendedor: el cliente elige con quién hablar.
+  const [sellerOptions, setSellerOptions] = useState<AdvisorSupplierSellersRecord[] | null>(null);
+  const [pickedSellers, setPickedSellers] = useState<Record<string, string>>({});
+  const [loadingSellers, setLoadingSellers] = useState(false);
   // Los 3 primeros vienen marcados: es lo que suele pedir un comprador para comparar.
   const [selected, setSelected] = useState<string[]>(() => suppliers.slice(0, 3).map((supplier) => supplier.id));
   const chosen = suppliers.filter((supplier) => selected.includes(supplier.id));
-  const toggle = (id: string) =>
+  const toggle = (id: string) => {
+    setSellerOptions(null);
     setSelected((current) => (current.includes(id) ? current.filter((value) => value !== id) : current.length >= MAX_QUOTE_SUPPLIERS ? current : [...current, id]));
+  };
+
+  const choices = (): SellerChoice[] =>
+    Object.entries(pickedSellers).map(([supplierCompanyId, sellerUserId]) => ({ supplierCompanyId, sellerUserId }));
+
+  async function submit() {
+    if (sellerOptions) {
+      onRequestQuotes(chosen, choices());
+      return;
+    }
+    setLoadingSellers(true);
+    const options = await onLoadSellers(chosen.map((supplier) => supplier.id));
+    setLoadingSellers(false);
+    if (!options) return;
+    const defaults: Record<string, string> = {};
+    for (const option of options) {
+      const fallback = option.sellers.length === 1 ? option.sellers[0].userId : null;
+      const value = option.defaultSellerUserId ?? fallback;
+      if (value) defaults[option.supplierCompanyId] = value;
+    }
+    const withSeveral = options.filter((option) => option.sellers.length > 1);
+    if (withSeveral.length === 0) {
+      onRequestQuotes(
+        chosen,
+        Object.entries(defaults).map(([supplierCompanyId, sellerUserId]) => ({ supplierCompanyId, sellerUserId })),
+      );
+      return;
+    }
+    setPickedSellers(defaults);
+    setSellerOptions(withSeveral);
+  }
+
+  const missingSeller = sellerOptions?.some((option) => !pickedSellers[option.supplierCompanyId]) ?? false;
 
   return (
     <div className="space-y-2.5">
@@ -1478,17 +1542,60 @@ function SuppliersCard({
           );
         })}
       </ol>
+      {!sent && sellerOptions ? (
+        <div className="rounded-2xl border border-slate-300 bg-white p-4">
+          <p className="text-[14px] font-semibold text-slate-900">¿Con qué vendedor querés hablar?</p>
+          <p className="mt-0.5 text-[12.5px] text-slate-500">Estas empresas tienen más de un vendedor. El pedido le llega directo al que elijas.</p>
+          <div className="mt-3 space-y-3">
+            {sellerOptions.map((option) => (
+              <fieldset key={option.supplierCompanyId}>
+                <legend className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">{option.supplierName}</legend>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {option.sellers.map((seller) => {
+                    const active = pickedSellers[option.supplierCompanyId] === seller.userId;
+                    return (
+                      <label
+                        className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13.5px] font-semibold transition ${active ? 'border-[#1f5bff] bg-[#eef2ff] text-[#1f5bff]' : 'border-slate-300 text-slate-700 hover:border-[#1f5bff]'}`}
+                        key={seller.userId}
+                      >
+                        <input
+                          checked={active}
+                          className="h-4 w-4 accent-[#1f5bff]"
+                          disabled={busy}
+                          name={`seller-${option.supplierCompanyId}`}
+                          onChange={() => setPickedSellers((current) => ({ ...current, [option.supplierCompanyId]: seller.userId }))}
+                          type="radio"
+                        />
+                        {seller.name}
+                        {option.defaultSellerUserId === seller.userId ? <span className="text-[11.5px] font-normal text-slate-500">(ya te atiende)</span> : null}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        </div>
+      ) : null}
       {!sent ? (
         <div className="sticky bottom-[150px] z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-300 bg-white p-3 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.25)] lg:bottom-[96px]">
           <span className="min-w-0 flex-1 text-[13px] text-slate-600">
             {chosen.length
-              ? `Le mando la ficha a ${chosen.length === 1 ? chosen[0].name : `${chosen.length} proveedores`}; cada vendedor cotiza lo que trabaja.`
+              ? missingSeller
+                ? 'Elegí un vendedor en cada empresa.'
+                : `Le mando el pedido en PDF por el chat a ${chosen.length === 1 ? chosen[0].name : `${chosen.length} proveedores`}; cada vendedor cotiza lo que trabaja.`
               : 'Marcá a quiénes querés pedirles cotización.'}
             {selected.length >= MAX_QUOTE_SUPPLIERS ? ` Máximo ${MAX_QUOTE_SUPPLIERS}.` : ''}
           </span>
-          <button className={`${primaryButton} h-10 px-4 text-[13.5px]`} disabled={busy || chosen.length === 0} onClick={() => onRequestQuotes(chosen)} type="button">
+          <button
+            className={`${primaryButton} h-10 px-4 text-[13.5px]`}
+            disabled={busy || loadingSellers || chosen.length === 0 || missingSeller}
+            onClick={() => void submit()}
+            type="button"
+          >
             <Icon className="h-4 w-4" name="send" />
-            Pedir cotización{chosen.length > 1 ? ` a ${chosen.length}` : ''}
+            {sellerOptions ? 'Enviar' : 'Pedir cotización'}
+            {chosen.length > 1 ? ` a ${chosen.length}` : ''}
           </button>
         </div>
       ) : null}
@@ -1579,7 +1686,7 @@ function DispatchedCard({ result }: { result: AdvisorDispatchRecord }) {
         {result.recipients.map((recipient) => (
           <li key={recipient.supplierCompanyId}>
             <b className="font-semibold">{recipient.supplierName}</b>
-            <span className="text-slate-500"> · {recipient.sellerName ? `te atiende ${recipient.sellerName}` : 'la empresa le asigna un vendedor'}</span>
+            <span className="text-slate-500"> · {recipient.sellerName ? `te atiende ${recipient.sellerName}` : 'sin vendedor dado de alta'}</span>
           </li>
         ))}
       </ul>
@@ -1589,7 +1696,11 @@ function DispatchedCard({ result }: { result: AdvisorDispatchRecord }) {
             Comparar cotizaciones
           </Link>
         )}
-        <Link className={`${toSeller ? primaryButton : secondaryButton} h-10 px-4 text-[13.5px]`} href={`/dashboard/comprador/solicitudes/${result.requestId}`}>
+        <Link className={`${toSeller ? primaryButton : secondaryButton} h-10 px-4 text-[13.5px]`} href={messagesHref(result)}>
+          <Icon className="h-4 w-4" name="chat" />
+          {result.recipients.length === 1 ? 'Ir al chat' : 'Ir a mensajes'}
+        </Link>
+        <Link className={`${secondaryButton} h-10 px-4 text-[13.5px]`} href={`/dashboard/comprador/solicitudes/${result.requestId}`}>
           Ver el pedido
         </Link>
       </div>

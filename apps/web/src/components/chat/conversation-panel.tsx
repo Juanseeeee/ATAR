@@ -429,6 +429,10 @@ export default function ConversationPanel({
     if (conversation.requestId && rolePath === 'comprador') {
       return `/dashboard/comprador/solicitudes/${conversation.requestId}`;
     }
+    // El vendedor cotiza (o confirma el pedido) desde la solicitud.
+    if (conversation.requestId && rolePath === 'proveedor') {
+      return `/dashboard/proveedor/solicitudes/${conversation.requestId}`;
+    }
 
     return null;
   }, [conversation, rolePath]);
@@ -444,6 +448,9 @@ export default function ConversationPanel({
 
     if (conversation.requestId && rolePath === 'comprador') {
       return 'Ver solicitud';
+    }
+    if (conversation.requestId && rolePath === 'proveedor') {
+      return 'Ver solicitud y cotizar';
     }
 
     return null;

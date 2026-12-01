@@ -12,7 +12,11 @@ import {
   Prisma,
 } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user.interface';
-import { listWorkspaceCompanyIds, resolveCompanyId } from '../common/workspace.util';
+import {
+  listWorkspaceCompanyIds,
+  resolveCompanyId,
+  resolveSupplierWorkspace,
+} from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConversationsGateway } from './conversations.gateway';
@@ -56,7 +60,7 @@ export class ConversationsService {
 
   async list(user: AuthUser, query: ListConversationsQueryDto, activeCompanyId?: string) {
     const conversations = await this.prisma.conversation.findMany({
-      where: this.buildConversationWhere(user, query, activeCompanyId),
+      where: await this.buildConversationWhere(user, query, activeCompanyId),
       include: {
         messages: {
           orderBy: {
@@ -120,6 +124,7 @@ export class ConversationsService {
     }
 
     this.assertConversationAccess(user, conversation);
+    await this.assertSellerScope(user, conversation);
 
     const [serialized] = await this.serializeConversations([conversation], user, true);
     return serialized;
@@ -381,7 +386,12 @@ export class ConversationsService {
     return this.findOne(user, conversation.id, {});
   }
 
-  async sendMessage(user: AuthUser, id: string, dto: SendMessageDto) {
+  async sendMessage(
+    user: AuthUser,
+    id: string,
+    dto: SendMessageDto,
+    options: { notify?: boolean } = {},
+  ) {
     const trimmedBody = dto.body?.trim() ?? '';
     if (!trimmedBody && !dto.attachmentBase64) {
       throw new BadRequestException('El mensaje debe incluir texto o un archivo adjunto.');
@@ -449,6 +459,10 @@ export class ConversationsService {
       supplierCompanyId: conversation.supplierCompanyId,
     });
 
+    if (options.notify === false) {
+      return this.findOne(user, id, {});
+    }
+
     const isDirect = conversation.contextType === ConversationContextType.DIRECT;
     const recipientCompanyId =
       participant.role === MembershipRole.BUYER
@@ -461,8 +475,15 @@ export class ConversationsService {
     const isSupplierInquiry =
       conversation.contextType === ConversationContextType.PRODUCT &&
       conversation.contextTitle === SUPPLIER_INQUIRY_TITLE;
+    // El trato es entre el cliente y su vendedor: si el chat ya tiene quien
+    // lo atiende (asignado a la solicitud o que ya respondio), el aviso le
+    // llega solo a el.
+    const assignedSellerId =
+      participant.role === MembershipRole.BUYER && !isDirect
+        ? await this.conversationSellerId(conversation)
+        : null;
     const recipientRoles =
-      isDirect || (isSupplierInquiry && participant.role === MembershipRole.BUYER)
+      assignedSellerId || isDirect || (isSupplierInquiry && participant.role === MembershipRole.BUYER)
         ? [MembershipRole.SUPPLIER, MembershipRole.SELLER]
         : [participant.role === MembershipRole.BUYER ? MembershipRole.SUPPLIER : MembershipRole.BUYER];
     const href =
@@ -478,6 +499,7 @@ export class ConversationsService {
       .notifyNewMessage({
         companyId: recipientCompanyId,
         roles: recipientRoles,
+        userIds: assignedSellerId ? [assignedSellerId] : undefined,
         excludeUserId: user.userId,
         conversationId: id,
         senderCompanyName,
@@ -565,11 +587,11 @@ export class ConversationsService {
     };
   }
 
-  private buildConversationWhere(
+  private async buildConversationWhere(
     user: AuthUser,
     query: ListConversationsQueryDto,
     activeCompanyId?: string,
-  ): Prisma.ConversationWhereInput {
+  ): Promise<Prisma.ConversationWhereInput> {
     // Si el usuario esta trabajando con una empresa concreta, la bandeja se
     // limita a esa empresa; si no, ve las conversaciones de todas las suyas.
     const buyerCompanyIds = this.filterByActiveCompany(
@@ -581,14 +603,25 @@ export class ConversationsService {
       activeCompanyId,
     );
 
+    // Donde el usuario es solo vendedor, ve los chats de sus clientes (no los
+    // de los clientes de otros vendedores de la empresa).
+    const sellerOnly = this.sellerOnlyCompanyIds(user);
+    const managedSupplierIds = supplierCompanyIds.filter((id) => !sellerOnly.includes(id));
+    const sellerScopes = await Promise.all(
+      supplierCompanyIds
+        .filter((id) => sellerOnly.includes(id))
+        .map((id) => this.sellerConversationWhere(user, id)),
+    );
+
     const accessWhere = this.isAdmin(user)
       ? {}
       : {
           OR: [
             buyerCompanyIds.length ? { buyerCompanyId: { in: buyerCompanyIds } } : undefined,
-            supplierCompanyIds.length
-              ? { supplierCompanyId: { in: supplierCompanyIds } }
+            managedSupplierIds.length
+              ? { supplierCompanyId: { in: managedSupplierIds } }
               : undefined,
+            ...sellerScopes,
             // Chats directos que inició una empresa proveedora del usuario.
             supplierCompanyIds.length
               ? { contextType: ConversationContextType.DIRECT, buyerCompanyId: { in: supplierCompanyIds } }
@@ -803,8 +836,137 @@ export class ConversationsService {
     throw new ForbiddenException('No tenes acceso a esta cotizacion.');
   }
 
+  /** Empresas proveedoras donde el usuario es solo vendedor (no dueño ni gerente). */
+  private sellerOnlyCompanyIds(user: AuthUser) {
+    if (this.isAdmin(user)) {
+      return [];
+    }
+    return listWorkspaceCompanyIds(user, 'supplier').filter((companyId) => {
+      try {
+        const workspace = resolveSupplierWorkspace(user, companyId, { strict: true });
+        return workspace.isSeller && !workspace.isManager;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  /**
+   * Los chats de la empresa que ve un vendedor: los de los pedidos que le
+   * asignaron, los que ya atendio y los que todavia no tomo nadie (una
+   * consulta general sin respuesta). Los chats directos entre empresas
+   * proveedoras siguen siendo de toda la empresa.
+   */
+  private async sellerConversationWhere(
+    user: AuthUser,
+    companyId: string,
+  ): Promise<Prisma.ConversationWhereInput> {
+    const others = await this.prisma.membership.findMany({
+      where: { companyId, role: MembershipRole.SELLER, userId: { not: user.userId } },
+      select: { userId: true },
+    });
+    const otherSellerIds = others.map((member) => member.userId);
+
+    return {
+      supplierCompanyId: companyId,
+      OR: [
+        { contextType: ConversationContextType.DIRECT },
+        { messages: { some: { senderUserId: user.userId } } },
+        {
+          request: {
+            assignments: { some: { supplierCompanyId: companyId, sellerUserId: user.userId } },
+          },
+        },
+        {
+          AND: [
+            // Ni asignado a otro vendedor...
+            {
+              NOT: {
+                request: {
+                  assignments: {
+                    some: {
+                      supplierCompanyId: companyId,
+                      AND: [{ sellerUserId: { not: null } }, { NOT: { sellerUserId: user.userId } }],
+                    },
+                  },
+                },
+              },
+            },
+            // ...ni atendido ya por otro vendedor.
+            ...(otherSellerIds.length
+              ? [{ messages: { none: { senderUserId: { in: otherSellerIds } } } }]
+              : []),
+          ],
+        },
+      ],
+    };
+  }
+
+  /** Un vendedor no abre ni escribe en los chats de los clientes de otro vendedor. */
+  private async assertSellerScope(user: AuthUser, conversation: ConversationWithRelations) {
+    if (
+      conversation.contextType === ConversationContextType.DIRECT ||
+      this.getParticipantRoleForConversation(user, conversation) !== MembershipRole.SUPPLIER ||
+      !this.sellerOnlyCompanyIds(user).includes(conversation.supplierCompanyId)
+    ) {
+      return;
+    }
+    const visible = await this.prisma.conversation.count({
+      where: {
+        id: conversation.id,
+        ...(await this.sellerConversationWhere(user, conversation.supplierCompanyId)),
+      },
+    });
+    if (visible === 0) {
+      throw new ForbiddenException('Este cliente lo atiende otro vendedor de tu empresa.');
+    }
+  }
+
+  /**
+   * El vendedor que atiende este chat: el asignado a la solicitud o, si no
+   * hay solicitud, el ultimo vendedor de la empresa que respondio.
+   */
+  private async conversationSellerId(conversation: ConversationWithRelations) {
+    if (conversation.requestId) {
+      const assignment = await this.prisma.requestAssignment.findUnique({
+        where: {
+          requestId_supplierCompanyId: {
+            requestId: conversation.requestId,
+            supplierCompanyId: conversation.supplierCompanyId,
+          },
+        },
+        select: { sellerUserId: true },
+      });
+      if (assignment?.sellerUserId) {
+        return assignment.sellerUserId;
+      }
+    }
+    const supplierSenders = [
+      ...new Set(
+        conversation.messages
+          .filter((message) => message.senderRole === MembershipRole.SUPPLIER)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .map((message) => message.senderUserId),
+      ),
+    ];
+    if (supplierSenders.length === 0) {
+      return null;
+    }
+    const sellers = await this.prisma.membership.findMany({
+      where: {
+        companyId: conversation.supplierCompanyId,
+        role: MembershipRole.SELLER,
+        userId: { in: supplierSenders },
+      },
+      select: { userId: true },
+    });
+    const sellerIds = new Set(sellers.map((member) => member.userId));
+    return supplierSenders.find((userId) => sellerIds.has(userId)) ?? null;
+  }
+
   private async resolveParticipant(user: AuthUser, conversation: ConversationWithRelations) {
     const role = this.getParticipantRoleForConversation(user, conversation);
+    await this.assertSellerScope(user, conversation);
 
     if (role === MembershipRole.BUYER) {
       return {

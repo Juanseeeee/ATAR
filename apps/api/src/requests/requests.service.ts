@@ -11,13 +11,18 @@ import {
   NotificationType,
   OpportunityStatus,
   OrderFulfillmentStatus,
+  Prisma,
   QuoteStatus,
   RequestEventType,
   RequestStatus,
 } from '@prisma/client';
 import { AuthUser } from '../auth/auth-user.interface';
 import { BillingService } from '../billing/billing.service';
-import { resolveCompanyId, resolveOptionalCompanyId } from '../common/workspace.util';
+import {
+  resolveCompanyId,
+  resolveOptionalCompanyId,
+  resolveSupplierWorkspace,
+} from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from './assignments.service';
@@ -438,31 +443,60 @@ export class RequestsService {
   }
 
   async findOpen(user: AuthUser, activeCompanyId?: string) {
-    const supplierCompanyId = this.getCompanyIdForRole(user, MembershipRole.SUPPLIER, activeCompanyId);
+    const workspace = resolveSupplierWorkspace(user, activeCompanyId);
+    const supplierCompanyId = workspace.companyId;
     const supplierCompanyName = await this.getCompanyNameById(supplierCompanyId);
 
-    return this.prisma.request.findMany({
-      where: {
-        status: {
-          in: [RequestStatus.PUBLISHED, RequestStatus.REVIEWING],
+    // Misma regla que el detalle y la cotizacion: una privada es visible si la
+    // empresa es destinataria por ID (o, en las viejas sin destinatarios, por
+    // nombre).
+    const visible: Prisma.RequestWhereInput = {
+      status: {
+        in: [RequestStatus.PUBLISHED, RequestStatus.REVIEWING],
+      },
+      OR: [
+        {
+          privateRequest: false,
         },
-        OR: [
-          {
-            privateRequest: false,
-          },
-          ...(supplierCompanyName
-            ? [
-                {
-                  privateRequest: true,
-                  preferredSupplierName: {
-                    contains: supplierCompanyName,
-                    mode: 'insensitive' as const,
+        {
+          privateRequest: true,
+          targetSuppliers: { some: { supplierCompanyId } },
+        },
+        ...(supplierCompanyName
+          ? [
+              {
+                privateRequest: true,
+                targetSuppliers: { none: {} },
+                preferredSupplierName: {
+                  contains: supplierCompanyName,
+                  mode: 'insensitive' as const,
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+
+    return this.prisma.request.findMany({
+      // El trato es entre el cliente y su vendedor: a un vendedor no le
+      // aparece lo que el cliente le mando a otro vendedor de la empresa.
+      where: workspace.isManager
+        ? visible
+        : {
+            AND: [
+              visible,
+              {
+                NOT: {
+                  assignments: {
+                    some: {
+                      supplierCompanyId,
+                      AND: [{ sellerUserId: { not: null } }, { NOT: { sellerUserId: user.userId } }],
+                    },
                   },
                 },
-              ]
-            : []),
-        ],
-      },
+              },
+            ],
+          },
       include: {
         buyerCompany: true,
         items: { orderBy: { position: 'asc' } },

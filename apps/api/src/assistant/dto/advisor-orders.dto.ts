@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -7,6 +8,7 @@ import {
   IsString,
   Matches,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
 
 /** Lo comun a las salidas del pedido armado con ATARIA. */
@@ -58,8 +60,37 @@ export class AdvisorSendToSellerDto extends AdvisorOrderBaseDto {
   sellerUserId?: string;
 }
 
+/** Con qué vendedor de cada empresa quiere hablar el comprador. */
+export class AdvisorSellerChoiceDto {
+  @IsString()
+  @MaxLength(64)
+  supplierCompanyId!: string;
+
+  @IsString()
+  @MaxLength(64)
+  sellerUserId!: string;
+}
+
 /** "Pedir cotizaciones": la misma ficha a varios proveedores elegidos por el comprador. */
 export class AdvisorRequestQuotesDto extends AdvisorOrderBaseDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @IsString({ each: true })
+  @MaxLength(64, { each: true })
+  supplierCompanyIds!: string[];
+
+  /** Vendedor elegido en las empresas que tienen más de uno. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => AdvisorSellerChoiceDto)
+  sellers?: AdvisorSellerChoiceDto[];
+}
+
+/** Los vendedores de cada empresa, para elegir con quién hablar. */
+export class AdvisorSupplierSellersDto {
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(6)

@@ -6,7 +6,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AdvisorOrdersService } from './advisor-orders.service';
 import { AdvisorService } from './advisor.service';
 import { AssistantService } from './assistant.service';
-import { AdvisorOptionsDto, AdvisorRequestQuotesDto, AdvisorSendToSellerDto } from './dto/advisor-orders.dto';
+import { AdvisorOptionsDto, AdvisorRequestQuotesDto, AdvisorSendToSellerDto, AdvisorSupplierSellersDto } from './dto/advisor-orders.dto';
 import { AdvisorRankDto, AssistantSpeakDto, AssistantTranscribeDto, AssistantTurnDto } from './dto/assistant.dto';
 
 /**
@@ -71,6 +71,13 @@ export class AssistantController {
   @Post('advisor/request-quotes')
   advisorRequestQuotes(@CurrentUser() user: AuthUser, @Body() dto: AdvisorRequestQuotesDto, @ActiveCompanyId() activeCompanyId?: string) {
     return this.advisorOrders.requestQuotes(user, dto, activeCompanyId);
+  }
+
+  /** Los vendedores de cada empresa elegida, para que el comprador elija con quién hablar. */
+  @Post('advisor/supplier-sellers')
+  @HttpCode(200)
+  advisorSupplierSellers(@CurrentUser() user: AuthUser, @Body() dto: AdvisorSupplierSellersDto, @ActiveCompanyId() activeCompanyId?: string) {
+    return this.advisorOrders.supplierSellers(user, dto.supplierCompanyIds, activeCompanyId);
   }
 
   @Post('transcribe')

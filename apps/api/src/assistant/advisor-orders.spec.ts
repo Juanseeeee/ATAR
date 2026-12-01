@@ -9,10 +9,12 @@ import type { AuthUser } from '../auth/auth-user.interface';
 import { LocationsService } from '../locations/locations.service';
 import {
   AdvisorOrdersService,
+  orderChatMessage,
   orderDescription,
   orderItems,
   orderTitle,
 } from './advisor-orders.service';
+import { buildOrderPdf, pdfSafe } from './order-pdf';
 import type { OrderLine } from './order-lines';
 
 const LINES: OrderLine[] = [
@@ -104,6 +106,47 @@ function upsertCreate(
   return calls[n][0].create;
 }
 
+describe('mensaje y PDF del pedido', () => {
+  it('el mensaje saluda al vendedor y lista los renglones', () => {
+    const text = orderChatMessage(
+      LINES,
+      'quotes',
+      'Ana Gómez',
+      'Balcarce, Buenos Aires',
+    );
+    expect(text).toContain('Hola Ana, quiero pedir una cotización de:');
+    expect(text).toContain('1. 1.500 metros de tela tubular 90 cm');
+    expect(text).toContain('Entrega en Balcarce, Buenos Aires.');
+    expect(text).toContain('Podés cotizar todo o solo algunos renglones');
+    expect(orderChatMessage([LINES[0]], 'seller', null, null)).toMatch(
+      /^Hola, te paso un pedido:/,
+    );
+  });
+
+  it('el PDF se genera aunque el texto traiga caracteres que no entran en la fuente', async () => {
+    expect(pdfSafe('70 g/m² ≈ ok 👍')).toBe('70 g/m² ~ ok ');
+    const pdf = await buildOrderPdf({
+      mode: 'quotes',
+      reference: 'ABC123',
+      date: new Date('2026-12-01'),
+      buyerName: 'Agro Balcarce',
+      buyerLocation: 'Balcarce, Buenos Aires',
+      contactName: 'Martín Productor',
+      supplierName: 'Rafia Sur',
+      sellerName: 'Ana Gómez',
+      lines: [
+        ...LINES,
+        ...Array.from({ length: 40 }, (_, i) => ({
+          ...LINES[0],
+          product: `renglón ${i} 🧵 con un nombre bastante largo para que haga salto de línea`,
+        })),
+      ],
+    });
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(1000);
+  });
+});
+
 describe('AdvisorOrdersService', () => {
   function build(options: {
     members?: ReturnType<typeof member>[];
@@ -129,6 +172,20 @@ describe('AdvisorOrdersService', () => {
         findMany: jest.fn().mockResolvedValue(options.companies ?? []),
         findUnique: jest.fn().mockResolvedValue(null),
       },
+      conversation: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest
+          .fn()
+          .mockImplementation(
+            ({ data }: { data: { supplierCompanyId: string } }) =>
+              Promise.resolve({ id: `conv-${data.supplierCompanyId}` }),
+          ),
+      },
+      user: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ firstName: 'Martín', lastName: 'Productor' }),
+      },
     };
     const requests = {
       create: jest.fn().mockResolvedValue({
@@ -140,13 +197,17 @@ describe('AdvisorOrdersService', () => {
     const notifications = {
       createForCompany: jest.fn().mockResolvedValue([]),
     };
+    const conversations = {
+      sendMessage: jest.fn().mockResolvedValue({}),
+    };
     const service = new AdvisorOrdersService(
       prisma as never,
       requests as never,
       notifications as never,
       new LocationsService(),
+      conversations as never,
     );
-    return { service, prisma, requests, notifications };
+    return { service, prisma, requests, notifications, conversations };
   }
 
   it('elige al vendedor que ya atendio al cliente', async () => {
@@ -189,7 +250,7 @@ describe('AdvisorOrdersService', () => {
   });
 
   it('pedir cotizaciones: una solicitud privada a los elegidos, asignada a su vendedor', async () => {
-    const { service, requests, prisma, notifications } = build({
+    const { service, requests, prisma, notifications, conversations } = build({
       members: [member('ana', MembershipRole.SELLER, 'Ana')],
       companies: [
         { id: 'sup-1', name: 'Rafia Sur' },
@@ -224,8 +285,31 @@ describe('AdvisorOrdersService', () => {
         userIds: ['ana'],
         type: NotificationType.REQUEST_ASSIGNED,
         title: 'Agro Balcarce te pidió una cotización',
+        href: '/dashboard/proveedor/mensajes?c=conv-sup-2',
       }),
     );
+    // A cada vendedor le queda el mensaje con el PDF en el chat de la solicitud.
+    expect(conversations.sendMessage).toHaveBeenCalledTimes(2);
+    const [actor, conversationId, message, sendOptions] = conversations
+      .sendMessage.mock.calls[0] as [
+      AuthUser,
+      string,
+      Record<string, unknown>,
+      unknown,
+    ];
+    expect(actor).toBe(buyer);
+    expect(conversationId).toBe('conv-sup-2');
+    expect(message).toMatchObject({
+      attachmentName: 'Solicitud-de-cotizacion-REQ-1.pdf',
+      attachmentMimeType: 'application/pdf',
+    });
+    expect(message.body).toContain('Hola Ana, quiero pedir una cotización de:');
+    expect(
+      Buffer.from(message.attachmentBase64 as string, 'base64')
+        .subarray(0, 5)
+        .toString(),
+    ).toBe('%PDF-');
+    expect(sendOptions).toEqual({ notify: false });
     expect(result).toMatchObject({
       requestId: 'req-1',
       mode: 'quotes',
@@ -234,6 +318,7 @@ describe('AdvisorOrdersService', () => {
           supplierCompanyId: 'sup-2',
           supplierName: 'Telas Norte',
           sellerName: 'Ana Test',
+          conversationId: 'conv-sup-2',
         },
         {
           supplierCompanyId: 'sup-1',
@@ -244,24 +329,65 @@ describe('AdvisorOrdersService', () => {
     });
   });
 
-  it('sin vendedor para ese cliente, la solicitud queda para que la reparta el gerente', async () => {
-    const { service, prisma, notifications } = build({
+  it('empresa con varios vendedores y sin historial: elige el cliente', async () => {
+    const { service, prisma, requests } = build({
       members: [
-        member('ana', MembershipRole.SELLER),
-        member('beto', MembershipRole.SELLER),
+        member('ana', MembershipRole.SELLER, 'Ana'),
+        member('beto', MembershipRole.SELLER, 'Beto'),
       ],
       companies: [{ id: 'sup-1', name: 'Rafia Sur' }],
     });
+    await expect(
+      service.requestQuotes(buyer, {
+        lines: LINES,
+        supplierCompanyIds: ['sup-1'],
+      }),
+    ).rejects.toThrow('Elegí con qué vendedor de Rafia Sur querés hablar.');
+    expect(requests.create).not.toHaveBeenCalled();
+
     const result = await service.requestQuotes(buyer, {
       lines: LINES,
       supplierCompanyIds: ['sup-1'],
+      sellers: [{ supplierCompanyId: 'sup-1', sellerUserId: 'beto' }],
     });
     expect(upsertCreate(prisma, 0)).toMatchObject({
-      sellerUserId: null,
-      status: OpportunityStatus.UNASSIGNED,
+      sellerUserId: 'beto',
+      status: OpportunityStatus.ASSIGNED,
     });
-    expect(notifications.createForCompany).not.toHaveBeenCalled();
-    expect(result.recipients[0].sellerName).toBeNull();
+    expect(result.recipients[0].sellerName).toBe('Beto Test');
+  });
+
+  it('los vendedores de cada empresa, con el que ya atiende al cliente', async () => {
+    const { service } = build({
+      members: [
+        member('duenio', MembershipRole.SUPPLIER, 'Laura'),
+        member('ana', MembershipRole.SELLER, 'Ana'),
+        member('beto', MembershipRole.SELLER, 'Beto'),
+      ],
+      lastMessage: { senderUserId: 'beto', createdAt: new Date('2026-11-01') },
+      companies: [{ id: 'sup-1', name: 'Rafia Sur' }],
+    });
+    expect(await service.supplierSellers(buyer, ['sup-1'])).toEqual([
+      {
+        supplierCompanyId: 'sup-1',
+        supplierName: 'Rafia Sur',
+        sellers: [
+          { userId: 'ana', name: 'Ana Test' },
+          { userId: 'beto', name: 'Beto Test' },
+        ],
+        defaultSellerUserId: 'beto',
+      },
+    ]);
+  });
+
+  it('una empresa sin vendedores la atiende el dueño', async () => {
+    const { service } = build({
+      members: [member('duenio', MembershipRole.SUPPLIER, 'Laura')],
+    });
+    expect(await service.resolveSeller('sup-1', 'buyer-1')).toEqual({
+      userId: 'duenio',
+      name: 'Laura Test',
+    });
   });
 
   it('enviar a mi vendedor: valida que siga en esa empresa y rechaza proveedores inexistentes', async () => {
@@ -286,11 +412,12 @@ describe('AdvisorOrdersService', () => {
   });
 
   it('enviar a mi vendedor: va solo a esa empresa, asignado a ese vendedor', async () => {
-    const { service, prisma, requests } = build({
+    const { service, requests } = build({
+      members: [
+        member('juan', MembershipRole.SELLER, 'Juan'),
+        member('otro', MembershipRole.SELLER, 'Otro'),
+      ],
       companies: [{ id: 'sup-1', name: 'Rafia Sur' }],
-    });
-    prisma.membership.findFirst.mockResolvedValue({
-      user: { firstName: 'Juan', lastName: 'Pérez' },
     });
     const result = await service.sendToSeller(buyer, {
       lines: [LINES[0]],
@@ -310,7 +437,8 @@ describe('AdvisorOrdersService', () => {
       {
         supplierCompanyId: 'sup-1',
         supplierName: 'Rafia Sur',
-        sellerName: 'Juan Pérez',
+        sellerName: 'Juan Test',
+        conversationId: 'conv-sup-1',
       },
     ]);
   });
