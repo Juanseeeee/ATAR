@@ -124,7 +124,13 @@ function getRequestStatusStyles(status: RequestRecord['status']) {
   return 'bg-[#dbe6ff] text-[#1238d6]';
 }
 
-function getRequestStatusLabel(status: RequestRecord['status']) {
+function getRequestStatusLabel(status: RequestRecord['status'], request?: Pick<RequestRecord, 'privateRequest' | '_count'>) {
+  // Pedido dirigido (por ejemplo, mandado con ATARIA a un vendedor): "Enviado"
+  // hasta que el proveedor responde con precio y plazo.
+  if (status === 'PUBLISHED' && request?.privateRequest) {
+    return (request._count?.quotes ?? 0) > 0 ? 'Con respuesta' : 'Enviado';
+  }
+
   if (status === 'AWARDED') {
     return 'Adjudicada';
   }
@@ -842,7 +848,7 @@ export default function BuyerRequestDetailPage() {
                 <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500">
                   {request ? (
                     <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[12px] font-bold ${getRequestStatusStyles(request.status)}`}>
-                      {getRequestStatusLabel(request.status)}
+                      {getRequestStatusLabel(request.status, request)}
                     </span>
                   ) : null}
                   <span>

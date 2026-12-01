@@ -79,7 +79,10 @@ function requestQuantity(request: RequestRecord) {
   return quantity !== null ? `${quantity.toLocaleString('es-AR')} ${item?.unit ?? 'un.'}` : 'A definir';
 }
 
-function requestStatusLabel(status: RequestRecord['status']) {
+function requestStatusLabel(status: RequestRecord['status'], request?: Pick<RequestRecord, 'privateRequest' | '_count'>) {
+  // Pedido dirigido (por ejemplo, mandado con ATARIA a un vendedor): "Enviado"
+  // hasta que el proveedor responde con precio y plazo.
+  if (status === 'PUBLISHED' && request?.privateRequest) return (request._count?.quotes ?? 0) > 0 ? 'Con respuesta' : 'Enviado';
   if (status === 'REVIEWING') return 'En evaluación';
   if (status === 'CANCELLED') return 'Cancelada';
   if (status === 'AWARDED') return 'Aceptada';
@@ -262,7 +265,7 @@ export default function BuyerRequestsPage() {
                           {request.category}
                         </span>
                         <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] ${getRequestStatusStyles(request.status)}`}>
-                          {requestStatusLabel(request.status)}
+                          {requestStatusLabel(request.status, request)}
                         </span>
                       </div>
                       <p className="mt-1 line-clamp-2 text-[15px] font-bold leading-5 tracking-[-0.01em] text-slate-950">{request.title}</p>
@@ -474,7 +477,7 @@ export default function BuyerRequestsPage() {
 
                     <div className="text-xs">
                       <span className={`inline-flex rounded-full px-3 py-1 text-[11px] font-semibold ${getRequestStatusStyles(request.status)}`}>
-                        {requestStatusLabel(request.status)}
+                        {requestStatusLabel(request.status, request)}
                       </span>
                       <p className="mt-2 text-xs text-slate-500">
                         {replies} {replies === 1 ? 'cotización' : 'cotizaciones'}

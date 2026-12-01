@@ -199,6 +199,7 @@ export default function SupplierDetailMobile({
   quoteOpen,
   quoteForm,
   onToggleQuote,
+  ratingCard,
   onOpenChat,
 }: {
   supplier: SupplierDirectoryRecord;
@@ -210,6 +211,8 @@ export default function SupplierDetailMobile({
   /** Formulario de solicitud rápida (lo arma la ficha contenedora). */
   quoteForm: ReactNode;
   onToggleQuote: () => void;
+  /** Calificación del proveedor (solo comprador logueado). */
+  ratingCard?: ReactNode;
   onOpenChat: () => void;
 }) {
   const isPreview = variant === 'preview';
@@ -488,6 +491,7 @@ export default function SupplierDetailMobile({
               </div>
             </div>
           ) : null}
+          {ratingCard}
         </section>
 
         {/* -------------------------------------------------------- productos */}

@@ -40,6 +40,16 @@ export class ConversationsController {
     return this.conversationsService.getOrCreateDirect(user, dto.companyId, activeCompanyId);
   }
 
+  /** El comprador abre (o retoma) una consulta general con una empresa proveedora. */
+  @Post('supplier')
+  getOrCreateSupplierInquiry(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateDirectConversationDto,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.conversationsService.getOrCreateSupplierInquiry(user, dto.companyId, activeCompanyId);
+  }
+
   @Post('product')
   getOrCreateByProduct(
     @CurrentUser() user: AuthUser,

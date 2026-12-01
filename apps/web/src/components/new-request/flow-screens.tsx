@@ -28,14 +28,14 @@ import { StartIcon } from './start-screen';
 
 const BASE = '/dashboard/comprador/solicitudes/nueva';
 
-const primaryButton =
+export const primaryButton =
   'inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1847ff] px-5 text-[14.5px] font-semibold text-white transition hover:bg-[#0f3ff5] disabled:cursor-not-allowed disabled:opacity-50';
-const secondaryButton =
+export const secondaryButton =
   'inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-[14.5px] font-semibold text-slate-800 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50';
 const fieldClass =
   'h-11 w-full rounded-xl border border-[var(--field-border)] bg-white px-3.5 text-[14.5px] text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-[#1f5bff] focus:ring-4 focus:ring-[#1f5bff]/10';
 
-function useCategories() {
+export function useCategories() {
   const [categories, setCategories] = useState<RequestCatalogCategoryRecord[]>(FALLBACK_REQUEST_CATEGORIES);
   useEffect(() => {
     let cancelled = false;
@@ -62,7 +62,7 @@ function useContinue() {
   };
 }
 
-function FlowHeader({ crumb, title, text }: { crumb: string; title: string; text: string }) {
+export function FlowHeader({ crumb, title, text }: { crumb: string; title: string; text: string }) {
   return (
     <>
       <nav className="flex items-center gap-2 text-[14px]">
@@ -81,11 +81,11 @@ function FlowHeader({ crumb, title, text }: { crumb: string; title: string; text
   );
 }
 
-function AtariaAvatar() {
+export function AtariaAvatar() {
   return <Image alt="ATARIA" className="h-10 w-10 shrink-0 object-contain" height={40} src="/botatar.png?v=2" unoptimized width={40} />;
 }
 
-function Bubble({ from, children }: { from: 'ataria' | 'me'; children: ReactNode }) {
+export function Bubble({ from, children }: { from: 'ataria' | 'me'; children: ReactNode }) {
   if (from === 'me') {
     return (
       <div className="flex justify-end">

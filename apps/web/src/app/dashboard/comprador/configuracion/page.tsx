@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
-import { atarApi } from '@/lib/atar-api';
+import LocationPicker, { localityLabel } from '@/components/location/location-picker';
+import { atarApi, type CompanyLocationRecord, type LocalityRecord } from '@/lib/atar-api';
 import { useBuyerDashboardData } from '@/lib/dashboard-hooks';
 import { getPrimaryCompanyName, getUserFullName } from '@/lib/session';
 
@@ -65,6 +66,51 @@ export default function BuyerSettingsPage() {
   const [settings, setSettings] = useState<BuyerSettings>(defaultSettings);
   const [message, setMessage] = useState<string | null>(null);
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
+  // Ubicación de la empresa compradora: el asistente ordena proveedores por distancia.
+  const [location, setLocation] = useState<CompanyLocationRecord | null>(null);
+  const [locationLoading, setLocationLoading] = useState(true);
+  const [locationSaving, setLocationSaving] = useState(false);
+  const [locationMessage, setLocationMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [changingLocation, setChangingLocation] = useState(false);
+  const accessToken = session?.accessToken ?? null;
+
+  useEffect(() => {
+    if (!accessToken) {
+      return;
+    }
+    let cancelled = false;
+    atarApi
+      .getCompanyLocation('buyer', accessToken)
+      .then((result) => {
+        if (!cancelled) setLocation(result);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setLocationLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken]);
+
+  async function handleLocationSelect(locality: LocalityRecord) {
+    if (!accessToken) return;
+    try {
+      setLocationSaving(true);
+      setLocationMessage(null);
+      const result = await atarApi.setCompanyLocation('buyer', locality.id, accessToken);
+      setLocation(result);
+      setChangingLocation(false);
+      setLocationMessage({ tone: 'ok', text: `Listo: tu ubicación quedó en ${localityLabel(locality)}.` });
+    } catch (saveError) {
+      setLocationMessage({
+        tone: 'error',
+        text: saveError instanceof Error ? saveError.message : 'No se pudo guardar tu ubicación.',
+      });
+    } finally {
+      setLocationSaving(false);
+    }
+  }
 
   useEffect(() => {
     setSettings(loadBuyerSettings());
@@ -124,7 +170,6 @@ export default function BuyerSettingsPage() {
 
   const links = [
     { href: '/dashboard/comprador/notificaciones', label: 'Notificaciones', path: 'M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0' },
-    { href: '/dashboard/comprador/favoritos', label: 'Proveedores guardados', path: 'M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 000-7.8z' },
     { href: '/contacto', label: 'Ayuda y contacto', path: 'M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z' },
   ];
   const sectionTitle = 'text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500';
@@ -149,6 +194,72 @@ export default function BuyerSettingsPage() {
             </p>
           </div>
         </div>
+        <section className="py-5">
+          <h2 className={sectionTitle}>Tu ubicación</h2>
+          <div className="mt-3 flex items-start gap-3">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+              <svg aria-hidden="true" className="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24">
+                <path d="M12 21s-7-6.1-7-11.5a7 7 0 0114 0C19 14.9 12 21 12 21z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
+                <circle cx="12" cy="9.5" r="2.5" stroke="currentColor" strokeWidth="1.8" />
+              </svg>
+            </span>
+            <div className="min-w-0 flex-1">
+              {locationLoading && accessToken ? (
+                <div className="mt-1 h-4 w-40 animate-pulse rounded bg-slate-100" />
+              ) : location?.city ? (
+                <>
+                  <p className="text-[14px] font-semibold text-slate-950">
+                    {[location.city, location.province].filter(Boolean).join(', ')}
+                  </p>
+                  <p className="mt-0.5 text-[13px] leading-5 text-slate-500">Con esto el asistente te muestra primero los proveedores más cercanos.</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-[14px] font-semibold text-slate-950">Todavía no cargaste tu ubicación</p>
+                  <p className="mt-0.5 text-[13px] leading-5 text-slate-500">La usamos para mostrarte los proveedores más cercanos.</p>
+                </>
+              )}
+            </div>
+            {location?.city && !changingLocation ? (
+              <button
+                className="shrink-0 text-[13px] font-semibold text-indigo-600 hover:underline"
+                onClick={() => {
+                  setChangingLocation(true);
+                  setLocationMessage(null);
+                }}
+                type="button"
+              >
+                Cambiar
+              </button>
+            ) : null}
+          </div>
+          {!locationLoading && (!location?.city || changingLocation) ? (
+            <div className="mt-3">
+              <LocationPicker autoFocus={changingLocation} disabled={locationSaving || !accessToken} onSelect={(locality) => void handleLocationSelect(locality)} />
+              {locationSaving ? <p className="mt-2 text-[12px] text-slate-500">Guardando ubicación...</p> : null}
+              {changingLocation ? (
+                <button
+                  className="mt-2 text-[12.5px] font-semibold text-slate-500 hover:text-slate-700"
+                  onClick={() => setChangingLocation(false)}
+                  type="button"
+                >
+                  Cancelar
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {locationMessage ? (
+            <p
+              className={`mt-3 rounded-xl px-4 py-2.5 text-[13px] ${
+                locationMessage.tone === 'ok' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-50 text-rose-700'
+              }`}
+              role="status"
+            >
+              {locationMessage.text}
+            </p>
+          ) : null}
+        </section>
+
         <section data-tour="settings-preferences" className="py-5">
           <h2 className={sectionTitle}>Preferencias</h2>
           <div className="mt-1 divide-y divide-slate-200">

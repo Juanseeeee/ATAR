@@ -39,6 +39,8 @@ type ConversationPanelProps = {
   guestContent?: React.ReactNode;
   /** Si viene, muestra un botón "volver" en el header (solo mobile). */
   onBack?: () => void;
+  /** Acción extra en el header (la pasa solo quien la necesita, p. ej. "Calificar" del comprador). */
+  headerAction?: React.ReactNode;
 };
 
 function formatDateTime(value: string) {
@@ -192,6 +194,7 @@ export default function ConversationPanel({
   loginHref = '/acceso',
   guestContent,
   onBack,
+  headerAction,
 }: ConversationPanelProps) {
   const [activeSession, setActiveSession] = useState<WebSession | null>(session ?? null);
   const [conversation, setConversation] = useState<ConversationRecord | null>(null);
@@ -676,13 +679,18 @@ export default function ConversationPanel({
             </p>
           </div>
         </div>
-        {detailHref && detailLabel ? (
-          <Link
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 px-4 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-            href={detailHref}
-          >
-            {detailLabel}
-          </Link>
+        {headerAction || (detailHref && detailLabel) ? (
+          <div className="flex shrink-0 items-center gap-2">
+            {headerAction}
+            {detailHref && detailLabel ? (
+              <Link
+                className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 px-4 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                href={detailHref}
+              >
+                {detailLabel}
+              </Link>
+            ) : null}
+          </div>
         ) : null}
       </div>
 

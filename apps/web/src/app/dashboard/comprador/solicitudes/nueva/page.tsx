@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
+import { AssistantFlow } from '@/components/new-request/assistant-flow';
 import { AtariaFlow, CustomFlow, SheetFlow } from '@/components/new-request/flow-screens';
 import RequestWizard from '@/components/new-request/request-wizard';
 import NewRequestStart from '@/components/new-request/start-screen';
@@ -16,6 +17,7 @@ const WIZARD_PARAMS = ['modo', 'edit', 'repetir', 'category', 'step'];
 function NewRequestRouter() {
   const searchParams = useSearchParams();
   const mode = searchParams?.get('modo');
+  if (mode === 'voz') return <AssistantFlow />;
   if (mode === 'ataria') return <AtariaFlow />;
   if (mode === 'planilla') return <SheetFlow />;
   if (mode === 'medida') return <CustomFlow />;

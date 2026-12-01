@@ -38,7 +38,8 @@ type SidebarIconName =
   | 'star'
   | 'chart'
   | 'wallet'
-  | 'mail';
+  | 'mail'
+  | 'pin';
 
 type SidebarItem = {
   label: string;
@@ -51,41 +52,37 @@ type SidebarItem = {
   managerOnly?: boolean;
 };
 
+// Comprador: asistente + mensajes con vendedores. Panel, Cotizaciones, Pedidos
+// y Favoritos quedan ocultos del menú (las rutas siguen existiendo).
 const buyerItems: ReadonlyArray<SidebarItem> = [
-  { label: 'Inicio', href: '/dashboard/comprador', icon: 'home' },
-  { label: 'Solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file' },
-  { label: 'Cotizaciones', href: '/dashboard/comprador/cotizaciones', icon: 'tag' },
-  { label: 'Pedidos', href: '/dashboard/comprador/pedidos', icon: 'box' },
-  { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
+  { label: 'Asistente', href: '/dashboard/comprador', icon: 'home' },
   { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', badge: 3 },
+  { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
+  { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file' },
   { label: 'Notificaciones', href: '/dashboard/comprador/notificaciones', icon: 'bell', badge: 3 },
-  { label: 'Favoritos', href: '/dashboard/comprador/favoritos', icon: 'heart' },
   { label: 'Configuración', href: '/dashboard/comprador/configuracion', icon: 'gear' },
 ];
 
 /**
- * El menu del proveedor esta agrupado por para que sirve cada cosa, no por
- * orden historico: un vendedor entra a "Mi trabajo" todos los dias y casi
- * nunca al resto. Lo marcado como `managerOnly` es administracion de la
- * empresa y no le aparece.
+ * El menu del proveedor esta agrupado por para que sirve cada cosa. El
+ * producto ahora es "un vendedor + sus clientes": Pedidos, Facturacion,
+ * Equipo, Estadisticas y Mis empresas quedan fuera del menu (las rutas
+ * siguen existiendo). Lo marcado como `managerOnly` es administracion de la
+ * empresa y un vendedor no lo ve.
  */
 const supplierItems: ReadonlyArray<SidebarItem> = [
   { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
 
   { section: 'Mi trabajo', label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
   { section: 'Mi trabajo', label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
-  { section: 'Mi trabajo', label: 'Pedidos', href: '/dashboard/proveedor/pedidos', icon: 'box' },
   { section: 'Mi trabajo', label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
   { section: 'Mi trabajo', label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
 
-  { section: 'Empresa', label: 'Facturación', href: '/dashboard/proveedor/facturacion', icon: 'wallet', managerOnly: true },
-  { section: 'Empresa', label: 'Equipo', href: '/dashboard/proveedor/equipo', icon: 'users', managerOnly: true },
-  { section: 'Empresa', label: 'Resenas', href: '/dashboard/proveedor/resenas', icon: 'star', managerOnly: true },
-  { section: 'Empresa', label: 'Configuracion', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
+  { section: 'Empresa', label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
+  { section: 'Empresa', label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
+  { section: 'Empresa', label: 'Configuración', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
 
-  { section: 'Mi cuenta', label: 'Estadisticas', href: '/dashboard/proveedor/reportes', icon: 'chart' },
   { section: 'Mi cuenta', label: 'Notificaciones', href: '/dashboard/proveedor/notificaciones', icon: 'bell' },
-  { section: 'Mi cuenta', label: 'Mis empresas', href: '/dashboard/proveedor/empresas', icon: 'users' },
 ];
 
 function SidebarIcon({ name }: { name: SidebarIconName }) {
@@ -307,6 +304,15 @@ function SidebarIcon({ name }: { name: SidebarIconName }) {
       <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
         <path d="M4 6h16v12H4z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
         <path d="M4 8l8 6 8-6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+      </svg>
+    );
+  }
+
+  if (name === 'pin') {
+    return (
+      <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+        <path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+        <circle cx="12" cy="9.5" r="2.5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
       </svg>
     );
   }

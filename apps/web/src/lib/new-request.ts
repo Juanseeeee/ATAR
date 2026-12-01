@@ -7,7 +7,7 @@ import { getDefaultUnit } from '@/lib/request-units';
  * se le cuenta a ATARIA) o una planilla en una lista de productos.
  */
 
-export type StartMode = 'catalogo' | 'ataria' | 'planilla' | 'medida';
+export type StartMode = 'catalogo' | 'voz' | 'ataria' | 'planilla' | 'medida';
 
 export type WizardStep = 1 | 2 | 3 | 4 | 5;
 

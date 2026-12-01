@@ -1,0 +1,1664 @@
+'use client';
+
+import Image from 'next/image';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useAuth } from '@/components/auth/auth-provider';
+import LocationPicker, { localityLabel } from '@/components/location/location-picker';
+import { AtariaAvatar, Bubble, primaryButton, secondaryButton } from '@/components/new-request/flow-screens';
+import Stars from '@/components/ui/stars';
+import {
+  atarApi,
+  type AdvisorBuyerSellerRecord,
+  type AdvisorContactRecord,
+  type AdvisorDispatchRecord,
+  type AdvisorLineRecord,
+  type AdvisorLineView,
+  type AdvisorLocationRecord,
+  type AdvisorOptionsRecord,
+  type AdvisorRanking,
+  type AdvisorState,
+  type AdvisorSupplierRecord,
+  type AdvisorTurnRecord,
+  type LocalityRecord,
+} from '@/lib/atar-api';
+import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
+import { getDefaultUnit } from '@/lib/request-units';
+import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage } from './use-voice-io';
+
+/**
+ * Pantalla principal del comprador: un chat con ATARIA, la asesora de compras.
+ *
+ * El comprador cuenta lo que necesita como se lo diría a su vendedor (por
+ * voz, escrito, con una foto o el PDF de un pedido anterior). ATARIA arma un
+ * renglón por producto con la ficha de su familia, pregunta lo que falta y,
+ * con la ficha completa, le ofrece ver los proveedores más cercanos, los de
+ * mejor precio de referencia o los mejor calificados. Le muestra los 5 mejores
+ * y le prepara el mensaje de pedido de cotización para el vendedor que elija.
+ * Nada se manda sin que el comprador toque "Enviar".
+ */
+
+const STORAGE_KEY = 'atar:buyer:advisor';
+const EXAMPLES = [
+  'Necesito 1500 metros de tela tubular de 90 cm de boca, 70 gramos',
+  'Tres telas tubulares y dos planas, te paso las medidas',
+  'Necesito cotizar 5000 bolsas para papa de 20 kg',
+];
+const MAX_PDF_BYTES = 8 * 1024 * 1024;
+/** A cuántos proveedores se puede pedir cotización de una vez. */
+const MAX_QUOTE_SUPPLIERS = 6;
+
+const RANKING_TEXT: Record<AdvisorRanking, { title: string; ask: string }> = {
+  nearest: { title: 'Los más cercanos', ask: 'Mostrame los más cercanos' },
+  cheapest: { title: 'Mejor precio', ask: 'Mostrame los de mejor precio' },
+  top_rated: { title: 'Mejor calificados', ask: 'Mostrame los mejor calificados' },
+};
+
+type Entry =
+  | { id: string; kind: 'text'; role: 'user' | 'assistant'; text: string; imageUrl?: string; fileName?: string }
+  | { id: string; kind: 'order'; lines: AdvisorLineView[] }
+  | { id: string; kind: 'options'; lines: AdvisorLineView[]; options: AdvisorOptionsRecord }
+  | { id: string; kind: 'suppliers'; ranking: AdvisorRanking; suppliers: AdvisorSupplierRecord[]; message: string; sentRequestId?: string }
+  | { id: string; kind: 'sellers'; choices: AdvisorBuyerSellerRecord[]; sentRequestId?: string }
+  | { id: string; kind: 'dispatched'; result: AdvisorDispatchRecord }
+  | { id: string; kind: 'location' }
+  | { id: string; kind: 'contact'; contact: AdvisorContactRecord; sentConversationId?: string }
+  | { id: string; kind: 'matches'; matches: NonNullable<AdvisorTurnRecord['supplierMatches']> }
+  | { id: string; kind: 'no-suppliers'; lines: AdvisorLineView[] };
+
+type Attachment = { image?: PreparedImage; pdf?: { data: string; name: string } };
+
+const EMPTY_STATE: AdvisorState = { lines: [], location: null, lastRanking: null, shownSuppliers: [] };
+
+let counter = 0;
+function newId() {
+  counter += 1;
+  return `e${Date.now().toString(36)}${counter}`;
+}
+
+function formatPrice(value: number, currency: string) {
+  return new Intl.NumberFormat('es-AR', { style: 'currency', currency, maximumFractionDigits: value < 100 ? 2 : 0 }).format(value);
+}
+
+function lineAmount(line: AdvisorLineRecord) {
+  return line.quantity ? `${line.quantity.toLocaleString('es-AR')} ${line.unit || 'unidades'} de ` : '';
+}
+
+function lineSpecs(line: AdvisorLineRecord) {
+  return Object.entries(line.specs)
+    .filter(([, value]) => value.trim())
+    .map(([field, value]) => `${field}: ${value}`)
+    .join('; ');
+}
+
+/** Mismo formato que arma el servidor (por si el comprador elige una empresa de una lista). */
+function genericMessage(lines: AdvisorLineRecord[]) {
+  if (!lines.length) return 'Hola, quería hacerles una consulta.';
+  const closing = '¿Me pasás precio, plazo de entrega y condiciones de pago? Gracias.';
+  if (lines.length === 1) {
+    const [line] = lines;
+    const specs = lineSpecs(line);
+    return [`Hola, quiero pedir una cotización de ${lineAmount(line)}${line.product}.`, specs ? `Especificaciones: ${specs}.` : '', line.notes, closing]
+      .filter(Boolean)
+      .join('\n');
+  }
+  return [
+    'Hola, quiero pedir una cotización de:',
+    ...lines.map((line, index) => {
+      const specs = lineSpecs(line);
+      return `${index + 1}. ${lineAmount(line)}${line.product}${specs ? ` — ${specs}` : ''}${line.notes ? ` (${line.notes})` : ''}`;
+    }),
+    closing,
+  ].join('\n');
+}
+
+/** Lo que se manda al servidor: sin la ficha ni los faltantes (los recalcula él). */
+function toRecord(line: AdvisorLineView | AdvisorLineRecord): AdvisorLineRecord {
+  return {
+    product: line.product,
+    family: line.family,
+    category: line.category,
+    quantity: line.quantity,
+    unit: line.unit,
+    specs: line.specs,
+    notes: line.notes,
+  };
+}
+
+/** Faltantes después de que el comprador edita un renglón (misma regla que el servidor). */
+function recomputeMissing(line: AdvisorLineView): AdvisorLineView {
+  const strict = line.fields.some((field) => field.required);
+  const missing: string[] = [];
+  if (line.quantity === null) missing.push('Cantidad');
+  if (strict && line.quantity !== null && !line.unit.trim()) missing.push('Unidad');
+  for (const field of line.fields) {
+    if (field.required && !line.specs[field.label]?.trim()) missing.push(field.label);
+  }
+  return { ...line, missing };
+}
+
+function sameLines(a: AdvisorLineRecord[], b: AdvisorLineRecord[]) {
+  return JSON.stringify(a.map(toRecord)) === JSON.stringify(b.map(toRecord));
+}
+
+function Icon({
+  name,
+  className = 'h-5 w-5',
+}: {
+  name: 'mic' | 'stop' | 'camera' | 'send' | 'speaker' | 'mute' | 'keyboard' | 'pin' | 'tag' | 'star' | 'check' | 'chat' | 'plus' | 'file' | 'clip' | 'pencil' | 'trash';
+  className?: string;
+}) {
+  const paths = {
+    mic: (
+      <>
+        <rect height="12" rx="3" width="6" x="9" y="2" />
+        <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+      </>
+    ),
+    stop: <rect height="12" rx="2" width="12" x="6" y="6" />,
+    camera: (
+      <>
+        <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+        <circle cx="12" cy="13.5" r="3.5" />
+      </>
+    ),
+    send: <path d="M5 12h14M13 6l6 6-6 6" />,
+    speaker: <path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />,
+    mute: <path d="M11 5 6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6" />,
+    keyboard: (
+      <>
+        <rect height="12" rx="2" width="20" x="2" y="6" />
+        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10" />
+      </>
+    ),
+    pin: (
+      <>
+        <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+        <circle cx="12" cy="9.5" r="2.5" />
+      </>
+    ),
+    tag: (
+      <>
+        <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+        <path d="M7.5 7.5h.01" />
+      </>
+    ),
+    star: <path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" />,
+    check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+    chat: <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />,
+    plus: <path d="M12 5v14M5 12h14" />,
+    clip: <path d="m21 11.5-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a2 2 0 0 1-2.8-2.8l7.9-7.9" />,
+    pencil: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+    trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />,
+    file: (
+      <>
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+        <path d="M14 3v5h5M9 13h6M9 17h4" />
+      </>
+    ),
+  };
+  return (
+    <svg aria-hidden="true" className={`${className} shrink-0`} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} viewBox="0 0 24 24">
+      {paths[name]}
+    </svg>
+  );
+}
+
+/** Lo que el comprador busca, resumido para el encabezado de las tarjetas. */
+function orderSummary(lines: AdvisorLineRecord[]) {
+  if (lines.length !== 1) return `Tu pedido de ${lines.length} renglones`;
+  const [line] = lines;
+  const amount = line.quantity ? `${line.quantity.toLocaleString('es-AR')} ${line.unit} · ` : '';
+  const specs = Object.values(line.specs).filter(Boolean).slice(0, 3).join(' · ');
+  return `${amount}${line.product}${specs ? ` · ${specs}` : ''}`;
+}
+
+export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: string }) {
+  const router = useRouter();
+  const { session } = useAuth();
+  const token = session?.accessToken ?? '';
+  const firstName = session?.user.firstName ?? '';
+
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [state, setState] = useState<AdvisorState>(EMPTY_STATE);
+  const [busy, setBusy] = useState<'thinking' | 'ranking' | 'sending' | null>(null);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
+
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const stateRef = useRef(state);
+  const entriesRef = useRef(entries);
+
+  useEffect(() => {
+    stateRef.current = state;
+    entriesRef.current = entries;
+  }, [state, entries]);
+
+  // Si vuelve del chat con un vendedor, la conversación sigue donde estaba.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const saved = window.sessionStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as { entries: Entry[]; state: AdvisorState };
+          // Conversaciones guardadas con la versión anterior (un solo producto, sin renglones): se descartan.
+          if (Array.isArray(parsed.entries) && Array.isArray(parsed.state?.lines)) {
+            setEntries(parsed.entries);
+            setState({ ...EMPTY_STATE, ...parsed.state });
+          }
+        }
+      } catch {
+        // Sin almacenamiento o dato viejo: se empieza de cero.
+      }
+      setRestored(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      // Las fotos (blob:) no sobreviven a la recarga: se guardan sin la vista previa.
+      const storable = entries.map((entry) => (entry.kind === 'text' && entry.imageUrl ? { ...entry, imageUrl: undefined } : entry));
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ entries: storable.slice(-80), state }));
+    } catch {
+      // Sin almacenamiento: la conversación vive solo en esta pantalla.
+    }
+  }, [entries, state, restored]);
+
+  useEffect(() => {
+    if (entries.length) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [entries, busy]);
+
+  // La ubicación guardada de la empresa: para que "más cercanos" no la pida de nuevo.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .getCompanyLocation('buyer', token)
+      .then((company) => {
+        if (cancelled || !company.localityId || !company.city) return;
+        setState((current) =>
+          current.location
+            ? current
+            : { ...current, location: { localityId: company.localityId!, label: localityLabel({ name: company.city!, province: company.province ?? company.city! }) } },
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Búsqueda que llega desde la barra superior: arranca una conversación nueva con eso.
+  const handledQueryRef = useRef('');
+  useEffect(() => {
+    if (!restored || !token || !initialQuery || handledQueryRef.current === initialQuery) return;
+    handledQueryRef.current = initialQuery;
+    router.replace('/dashboard/comprador', { scroll: false });
+    entriesRef.current = [];
+    const timer = window.setTimeout(() => {
+      setEntries([]);
+      setState((current) => ({ ...EMPTY_STATE, location: current.location }));
+      stateRef.current = { ...EMPTY_STATE, location: stateRef.current.location };
+      void sendTurn(initialQuery);
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // sendTurn usa refs: no hace falta como dependencia.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, token, initialQuery, router]);
+
+  const append = useCallback((...next: Entry[]) => setEntries((current) => [...current, ...next]), []);
+
+  const voice = useVoiceIO({
+    token,
+    onError: setError,
+    onTranscript: (heard) => sendTurn(heard),
+  });
+
+  /** Muestra lo que devolvió el servidor (por Claude o por un botón). */
+  function showResult(result: {
+    reply: string;
+    lines?: AdvisorLineView[];
+    offerExits?: boolean;
+    sellerChoices?: AdvisorBuyerSellerRecord[] | null;
+    location?: AdvisorLocationRecord | null;
+    ranking?: AdvisorRanking | null;
+    options?: AdvisorOptionsRecord | null;
+    suppliers?: AdvisorSupplierRecord[] | null;
+    needsLocation?: boolean;
+    noSuppliers?: boolean;
+    message?: string;
+    contact?: AdvisorContactRecord | null;
+    supplierMatches?: AdvisorTurnRecord['supplierMatches'];
+  }) {
+    const previous = stateRef.current.lines;
+    const lines = result.lines ?? previous;
+    const hasLines = lines.length > 0;
+    const next: Entry[] = [];
+    if (result.reply) next.push({ id: newId(), kind: 'text', role: 'assistant', text: result.reply });
+    // La ficha se vuelve a mostrar si cambió algún renglón, o al final de la
+    // charla cuando está lista (con los botones para mandarla).
+    if (hasLines && ((result.lines && !sameLines(result.lines, previous)) || result.offerExits)) {
+      next.push({ id: newId(), kind: 'order', lines });
+    }
+    if (result.noSuppliers && hasLines) {
+      next.push({ id: newId(), kind: 'no-suppliers', lines });
+    } else if (result.needsLocation) {
+      next.push({ id: newId(), kind: 'location' });
+    } else if (result.suppliers && result.suppliers.length > 0 && result.ranking) {
+      next.push({ id: newId(), kind: 'suppliers', ranking: result.ranking, suppliers: result.suppliers, message: result.message ?? genericMessage(lines) });
+    } else if (result.options && hasLines && !result.ranking) {
+      next.push({ id: newId(), kind: 'options', lines, options: result.options });
+    } else if (result.options && hasLines && result.ranking && result.suppliers?.length === 0) {
+      // Ninguno tenía el dato para ese orden: se ofrecen los otros.
+      next.push({ id: newId(), kind: 'options', lines, options: result.options });
+    }
+    if (result.sellerChoices && hasLines) next.push({ id: newId(), kind: 'sellers', choices: result.sellerChoices });
+    if (result.contact) next.push({ id: newId(), kind: 'contact', contact: result.contact });
+    if (result.supplierMatches?.length) next.push({ id: newId(), kind: 'matches', matches: result.supplierMatches });
+
+    stateRef.current = { ...stateRef.current, lines };
+    setState((current) => ({
+      lines,
+      location: result.location ?? current.location,
+      lastRanking: result.ranking ?? current.lastRanking,
+      shownSuppliers: result.suppliers?.length ? result.suppliers.map((s) => ({ id: s.id, name: s.name })) : current.shownSuppliers,
+    }));
+    append(...next);
+    void voice.speak(result.reply);
+  }
+
+  async function sendTurn(userText: string, attachment: Attachment = {}) {
+    const { image, pdf } = attachment;
+    if (!token) {
+      setError('No se encontró la sesión. Volvé a iniciar sesión.');
+      return;
+    }
+    voice.stopSpeaking();
+    setError(null);
+    const userEntry: Entry = { id: newId(), kind: 'text', role: 'user', text: userText, imageUrl: image?.previewUrl, fileName: pdf?.name };
+    const history = [...entriesRef.current, userEntry];
+    setEntries(history);
+    setBusy('thinking');
+    try {
+      const result = await atarApi.advisorTurn(
+        {
+          messages: history
+            .filter((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text')
+            .slice(-40)
+            .map((entry) => ({ role: entry.role, text: entry.text })),
+          state: { ...stateRef.current, lines: stateRef.current.lines.map((line) => ({ ...toRecord(line), missing: [], fields: [] })) },
+          ...(image ? { image: { data: image.data, mediaType: 'image/jpeg' as const } } : {}),
+          ...(pdf ? { document: { data: pdf.data, mediaType: 'application/pdf' as const, name: pdf.name } } : {}),
+        },
+        token,
+      );
+      showResult(result);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude procesar tu mensaje. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function chooseRanking(ranking: AdvisorRanking, localityId?: string) {
+    const lines = stateRef.current.lines;
+    if (!lines.length || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    append({ id: newId(), kind: 'text', role: 'user', text: RANKING_TEXT[ranking].ask });
+    setBusy('ranking');
+    try {
+      const result = await atarApi.advisorRank(
+        { lines: lines.map(toRecord), ranking, localityId: localityId ?? stateRef.current.location?.localityId },
+        token,
+      );
+      showResult({ ...result, ranking });
+    } catch (caught) {
+      setError(errorText(caught, 'No pude buscar los proveedores. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function pickLocation(locality: LocalityRecord, remember: boolean) {
+    const location = { localityId: locality.id, label: localityLabel(locality) };
+    setState((current) => ({ ...current, location }));
+    stateRef.current = { ...stateRef.current, location };
+    if (remember && token) {
+      atarApi.setCompanyLocation('buyer', locality.id, token).catch(() => undefined);
+    }
+    await chooseRanking('nearest', locality.id);
+  }
+
+  function startContact(supplier: { id: string; name: string; sellers: string[] }, message: string) {
+    voice.stopSpeaking();
+    append({ id: newId(), kind: 'contact', contact: { supplierId: supplier.id, supplierName: supplier.name, sellers: supplier.sellers, message } });
+  }
+
+  async function sendContact(entryId: string, contact: AdvisorContactRecord, body: string) {
+    if (!token || busy || !body.trim()) return;
+    setBusy('sending');
+    setError(null);
+    try {
+      const conversation = await atarApi.getOrCreateSupplierInquiry(contact.supplierId, token);
+      await atarApi.sendConversationMessage(conversation.id, { body: body.trim() }, token);
+      setEntries((current) =>
+        current.map((entry) => (entry.id === entryId && entry.kind === 'contact' ? { ...entry, contact: { ...contact, message: body.trim() }, sentConversationId: conversation.id } : entry)),
+      );
+      const reply = `Listo, le mandé tu pedido a ${contact.supplierName}. Cuando el vendedor responda te llega una notificación; también podés seguir la charla en Mensajes.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude enviar el mensaje. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Lo que contó el comprador en el chat, para que el vendedor tenga el contexto. */
+  function buyerSaid() {
+    return entriesRef.current
+      .filter((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text' && entry.role === 'user')
+      .map((entry) => entry.text)
+      .join(' / ')
+      .slice(-1800);
+  }
+
+  /** "Pedir cotizaciones": cuántos proveedores hay y cómo verlos (sin pasar por Claude). */
+  async function openQuotes() {
+    const lines = stateRef.current.lines;
+    if (!lines.length || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    append({ id: newId(), kind: 'text', role: 'user', text: 'Quiero pedir cotizaciones a varios proveedores' });
+    setBusy('ranking');
+    try {
+      const result = await atarApi.advisorOptions({ lines: lines.map(toRecord), localityId: stateRef.current.location?.localityId }, token);
+      showResult(result);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude buscar los proveedores. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** "Enviar a mi vendedor": los vendedores con los que ya trabajó. */
+  async function openMySellers() {
+    if (!stateRef.current.lines.length || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    append({ id: newId(), kind: 'text', role: 'user', text: 'Mandáselo a mi vendedor' });
+    setBusy('ranking');
+    try {
+      const choices = await atarApi.advisorMySellers(token);
+      const reply = choices.length
+        ? 'Elegí a quién se lo mando y tocá Enviar.'
+        : 'Todavía no tenés un vendedor en ATAR. Pedí cotizaciones y te muestro los proveedores que trabajan lo que necesitás.';
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'sellers', choices });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude buscar tus vendedores. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function markSent(entryId: string, requestId: string) {
+    setEntries((current) =>
+      current.map((entry) => (entry.id === entryId && (entry.kind === 'suppliers' || entry.kind === 'sellers') ? { ...entry, sentRequestId: requestId } : entry)),
+    );
+  }
+
+  async function sendToSeller(entryId: string, choice: AdvisorBuyerSellerRecord) {
+    const lines = stateRef.current.lines;
+    if (!lines.length || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      const result = await atarApi.advisorSendToSeller(
+        {
+          lines: lines.map(toRecord),
+          supplierCompanyId: choice.supplierCompanyId,
+          sellerUserId: choice.sellerUserId,
+          localityId: stateRef.current.location?.localityId,
+          buyerSaid: buyerSaid(),
+        },
+        token,
+      );
+      markSent(entryId, result.requestId);
+      const reply = `Listo, le mandé tu pedido a ${choice.sellerName} de ${choice.supplierName}. Lo vas a ver como enviado hasta que te confirme precio y plazo; te aviso cuando responda.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude enviar el pedido. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function requestQuotes(entryId: string, suppliers: AdvisorSupplierRecord[]) {
+    const lines = stateRef.current.lines;
+    if (!lines.length || !suppliers.length || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      const result = await atarApi.advisorRequestQuotes(
+        {
+          lines: lines.map(toRecord),
+          supplierCompanyIds: suppliers.map((supplier) => supplier.id),
+          localityId: stateRef.current.location?.localityId,
+          buyerSaid: buyerSaid(),
+        },
+        token,
+      );
+      markSent(entryId, result.requestId);
+      const count = result.recipients.length;
+      const reply = `Listo, le pedí cotización a ${count === 1 ? result.recipients[0].supplierName : `${count} proveedores`}. Cada vendedor puede cotizar todo o algunos renglones; cuando respondan los comparás y elegís.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude enviar el pedido de cotización. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** El comprador corrigió la ficha a mano: queda como la versión vigente. */
+  function editLines(entryId: string, edited: AdvisorLineView[]) {
+    const lines = edited.map(recomputeMissing);
+    stateRef.current = { ...stateRef.current, lines };
+    setState((current) => ({ ...current, lines }));
+    setEntries((current) => current.map((entry) => (entry.id === entryId && entry.kind === 'order' ? { ...entry, lines } : entry)));
+  }
+
+  function publishOpenRequest(lines: AdvisorLineRecord[]) {
+    voice.stopSpeaking();
+    const contactName = [session?.user.firstName, session?.user.lastName].filter(Boolean).join(' ');
+    saveDraft({
+      ...emptyDraft(),
+      step: 2,
+      contactName,
+      city: stateRef.current.location?.label ?? '',
+      products: lines.map((line) =>
+        newLine({
+          name: line.product,
+          category: line.category,
+          quantity: line.quantity ? String(line.quantity) : '',
+          unit: line.unit || getDefaultUnit(line.category),
+          specs: line.specs,
+          details: line.notes,
+        }),
+      ),
+    });
+    router.push('/dashboard/comprador/solicitudes/nueva?modo=seguir');
+  }
+
+  function reset() {
+    voice.stopSpeaking();
+    setEntries([]);
+    setState((current) => ({ ...EMPTY_STATE, location: current.location }));
+    setError(null);
+    setText('');
+  }
+
+  function sendText(value = text) {
+    const trimmed = value.trim();
+    if (!trimmed || busy) return;
+    setText('');
+    void sendTurn(trimmed);
+  }
+
+  async function handleFile(file: File | undefined) {
+    if (!file || busy) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf) {
+      if (file.size > MAX_PDF_BYTES) {
+        setError('El PDF es muy pesado (máximo 8 MB). Mandá solo las páginas del pedido o una foto.');
+        return;
+      }
+      try {
+        await sendTurn(`Te mando el PDF «${file.name}».`, { pdf: { data: await blobToBase64(file), name: file.name } });
+      } catch {
+        setError('No pude abrir ese PDF. Probá con otro o mandá una foto.');
+      }
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      setError('Subí una foto (JPG o PNG) o un PDF.');
+      return;
+    }
+    try {
+      await sendTurn('Te mando una foto con lo que necesito.', { image: await prepareImage(file) });
+    } catch {
+      setError('No pude abrir esa foto. Probá con otra o sacala de nuevo.');
+    }
+  }
+
+  const unavailable = voice.status?.assistant === false;
+  const working = Boolean(busy) || voice.transcribing;
+  const started = entries.length > 0;
+  const lastOrderId = [...entries].reverse().find((entry) => entry.kind === 'order')?.id;
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-150px)] w-full max-w-[860px] flex-col px-4 pt-4 lg:min-h-[calc(100dvh-72px)] lg:px-6">
+      {/* Encabezado */}
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-700">
+          <AtariaAvatar />
+          ATARIA · tu asesora de compras
+        </span>
+        <span className="flex items-center gap-1">
+          {voice.status?.voice ? (
+            <button
+              aria-pressed={voice.voiceOn}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-slate-600 hover:bg-white"
+              onClick={voice.toggleVoice}
+              title={voice.voiceOn ? 'Apagar la voz' : 'Activar la voz'}
+              type="button"
+            >
+              <Icon className="h-4 w-4" name={voice.voiceOn ? 'speaker' : 'mute'} />
+              <span className="hidden sm:inline">{voice.voiceOn ? 'Voz activada' : 'Voz apagada'}</span>
+            </button>
+          ) : null}
+          {started ? (
+            <button className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-slate-600 hover:bg-white" onClick={reset} type="button">
+              <Icon className="h-4 w-4" name="plus" />
+              Nueva búsqueda
+            </button>
+          ) : null}
+        </span>
+      </div>
+
+      {unavailable ? (
+        <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[14px] text-amber-800">
+          El asistente no está disponible en este momento. Podés buscar en{' '}
+          <Link className="font-semibold underline" href="/dashboard/comprador/proveedores">
+            Proveedores
+          </Link>{' '}
+          o{' '}
+          <Link className="font-semibold underline" href="/dashboard/comprador/solicitudes/nueva">
+            armar una solicitud
+          </Link>
+          .
+        </p>
+      ) : null}
+
+      {/* Bienvenida (estilo "¿en qué te ayudo?") o la conversación */}
+      <div aria-live="polite" className="flex-1 py-6">
+        {!started ? (
+          <div className="mx-auto flex max-w-[640px] flex-col items-center pt-[6vh] text-center">
+            <Image alt="" className="h-14 w-14" height={56} src="/logoatar.png" width={56} />
+            <h1 className="mt-4 text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-slate-950 sm:text-[34px]">
+              {firstName ? `${firstName}, ¿qué necesitás comprar?` : '¿Qué necesitás comprar?'}
+            </h1>
+            <p className="mt-2 max-w-[520px] text-[15px] text-slate-600">
+              Contámelo como se lo dirías a tu vendedor. Armo la ficha de cada producto, te pregunto lo que falte y te muestro los proveedores que más te
+              convienen. Después le mandás tu pedido al vendedor.
+            </p>
+
+            <div className="mt-7 grid w-full gap-3 sm:grid-cols-2" data-tour="advisor-start">
+              <button
+                className="group flex items-center gap-3.5 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#1f5bff] hover:shadow-md disabled:opacity-60"
+                disabled={unavailable || !voice.canDictate || working}
+                onClick={() => void voice.startRecording()}
+                type="button"
+              >
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#1f5bff] text-white">
+                  <Icon className="h-6 w-6" name="mic" />
+                </span>
+                <span>
+                  <span className="block text-[15.5px] font-bold text-slate-950">Hablar con ATARIA</span>
+                  <span className="block text-[13px] text-slate-500">Decilo con tu voz, como en un audio</span>
+                </span>
+              </button>
+              <button
+                className="group flex items-center gap-3.5 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#1f5bff] hover:shadow-md disabled:opacity-60"
+                disabled={unavailable}
+                onClick={() => inputRef.current?.focus()}
+                type="button"
+              >
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                  <Icon className="h-6 w-6" name="keyboard" />
+                </span>
+                <span>
+                  <span className="block text-[15.5px] font-bold text-slate-950">Escribir lo que necesito</span>
+                  <span className="block text-[13px] text-slate-500">O mandame una foto o el PDF del pedido</span>
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-6 flex flex-wrap justify-center gap-2" data-tour="advisor-examples">
+              {EXAMPLES.map((example) => (
+                <button
+                  className="rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-[13px] text-slate-700 transition hover:border-[#1f5bff] hover:text-[#1f5bff] disabled:opacity-60"
+                  disabled={unavailable || working}
+                  key={example}
+                  onClick={() => sendText(example)}
+                  type="button"
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+
+            <Link className="mt-6 text-[13px] font-semibold text-slate-500 hover:text-slate-800" href="/dashboard/comprador/solicitudes/nueva">
+              ¿Preferís armar una solicitud paso a paso? →
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {entries.map((entry) => (
+              <EntryView
+                busy={working}
+                editable={entry.id === lastOrderId}
+                entry={entry}
+                key={entry.id}
+                location={state.location}
+                onEditLines={(lines) => editLines(entry.id, lines)}
+                onOpenQuotes={() => void openQuotes()}
+                onOpenSellers={() => void openMySellers()}
+                onRequestQuotes={(suppliers) => void requestQuotes(entry.id, suppliers)}
+                onSendToSeller={(choice) => void sendToSeller(entry.id, choice)}
+                onChooseRanking={(ranking) => void chooseRanking(ranking)}
+                onContact={startContact}
+                onOpenChat={(conversationId) => router.push(`/dashboard/comprador/mensajes?c=${conversationId}`)}
+                onPickLocation={(locality, remember) => void pickLocation(locality, remember)}
+                onPublish={publishOpenRequest}
+                onSend={(contact, body) => void sendContact(entry.id, contact, body)}
+                lines={state.lines}
+              />
+            ))}
+            {busy === 'thinking' || busy === 'ranking' || voice.transcribing ? (
+              <div className="flex items-center gap-2.5 text-[13.5px] text-slate-500">
+                <AtariaAvatar />
+                <span className="inline-flex items-center gap-1">
+                  {voice.transcribing ? 'Escuchando tu audio' : busy === 'ranking' ? 'Buscando proveedores' : 'Pensando'}
+                  <span className="animate-pulse">…</span>
+                </span>
+              </div>
+            ) : null}
+            <div ref={endRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Barra para hablar, escribir o mandar una foto */}
+      <div data-tour="advisor-composer" className="sticky bottom-[76px] z-20 -mx-4 bg-gradient-to-t from-[#e9edf5] via-[#e9edf5] to-transparent px-4 pb-3 pt-4 lg:bottom-0 lg:-mx-6 lg:px-6 lg:pb-5">
+        {error ? <p className="mb-2 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13.5px] text-rose-700">{error}</p> : null}
+        {voice.recording ? (
+          <div className="flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-2 pl-4 shadow-sm">
+            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
+            <span className="flex-1 text-[14px] font-semibold text-rose-700">
+              Te escucho… {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}
+            </span>
+            <button className="h-10 rounded-xl px-3 text-[13.5px] font-semibold text-slate-600 hover:bg-white" onClick={() => voice.stopRecording(true)} type="button">
+              Cancelar
+            </button>
+            <button className={`${primaryButton} bg-rose-600 hover:bg-rose-700`} onClick={() => voice.stopRecording()} type="button">
+              <Icon className="h-4 w-4" name="stop" />
+              Listo
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-end gap-2 rounded-[22px] border border-slate-300 bg-white p-2 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.25)] focus-within:border-[#1f5bff] focus-within:ring-4 focus-within:ring-[#1f5bff]/10">
+            <button
+              aria-label="Mandar una foto o un PDF"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              disabled={unavailable || working}
+              onClick={() => fileRef.current?.click()}
+              title="Mandar una foto o un PDF"
+              type="button"
+            >
+              <Icon name="clip" />
+            </button>
+            <input
+              accept="image/*,application/pdf"
+              className="hidden"
+              onChange={(event) => {
+                void handleFile(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+              ref={fileRef}
+              type="file"
+            />
+            <textarea
+              className="max-h-36 min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none placeholder:text-slate-400"
+              disabled={unavailable}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  sendText();
+                }
+              }}
+              placeholder={started ? 'Escribile a ATARIA…' : 'Ej.: necesito 1500 metros de tela tubular de 90 cm'}
+              ref={inputRef}
+              rows={1}
+              value={text}
+            />
+            {text.trim() ? (
+              <button aria-label="Enviar" className={`${primaryButton} h-10 w-10 shrink-0 rounded-xl px-0`} disabled={working} onClick={() => sendText()} type="button">
+                <Icon className="h-5 w-5" name="send" />
+              </button>
+            ) : voice.canDictate ? (
+              <button
+                aria-label="Hablar con ATARIA"
+                className={`${primaryButton} h-10 w-10 shrink-0 rounded-xl px-0`}
+                disabled={unavailable || working}
+                onClick={() => void voice.startRecording()}
+                title="Hablar con ATARIA"
+                type="button"
+              >
+                <Icon className="h-5 w-5" name="mic" />
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function EntryView({
+  entry,
+  busy,
+  editable,
+  lines,
+  location,
+  onEditLines,
+  onOpenQuotes,
+  onOpenSellers,
+  onRequestQuotes,
+  onSendToSeller,
+  onChooseRanking,
+  onPickLocation,
+  onContact,
+  onSend,
+  onOpenChat,
+  onPublish,
+}: {
+  entry: Entry;
+  busy: boolean;
+  editable: boolean;
+  lines: AdvisorLineView[];
+  location: AdvisorLocationRecord | null;
+  onEditLines: (lines: AdvisorLineView[]) => void;
+  onOpenQuotes: () => void;
+  onOpenSellers: () => void;
+  onRequestQuotes: (suppliers: AdvisorSupplierRecord[]) => void;
+  onSendToSeller: (choice: AdvisorBuyerSellerRecord) => void;
+  onChooseRanking: (ranking: AdvisorRanking) => void;
+  onPickLocation: (locality: LocalityRecord, remember: boolean) => void;
+  onContact: (supplier: { id: string; name: string; sellers: string[] }, message: string) => void;
+  onSend: (contact: AdvisorContactRecord, body: string) => void;
+  onOpenChat: (conversationId: string) => void;
+  onPublish: (lines: AdvisorLineRecord[]) => void;
+}) {
+  if (entry.kind === 'text') {
+    return entry.role === 'user' ? (
+      <Bubble from="me">
+        {entry.fileName ? (
+          <span className="mb-2 flex items-center gap-2 rounded-lg bg-white/15 px-2.5 py-1.5 text-[13px] font-semibold">
+            <Icon className="h-4 w-4" name="file" />
+            {entry.fileName}
+          </span>
+        ) : null}
+        {entry.imageUrl ? (
+          // Vista previa local (blob:), no pasa por el optimizador de imágenes.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img alt="Foto enviada" className="mb-2 max-h-52 rounded-lg object-contain" src={entry.imageUrl} />
+        ) : null}
+        {entry.text}
+      </Bubble>
+    ) : (
+      <Bubble from="ataria">{entry.text}</Bubble>
+    );
+  }
+
+  return (
+    <div className="pl-0 sm:pl-[46px]">
+      {entry.kind === 'order' ? (
+        <OrderCard busy={busy} editable={editable} lines={entry.lines} onChange={onEditLines} onOpenQuotes={onOpenQuotes} onOpenSellers={onOpenSellers} />
+      ) : null}
+      {entry.kind === 'options' ? <OptionsCard busy={busy} lines={entry.lines} location={location} onChoose={onChooseRanking} options={entry.options} /> : null}
+      {entry.kind === 'suppliers' ? (
+        <SuppliersCard
+          busy={busy}
+          onContact={(supplier) => onContact(supplier, entry.message)}
+          onRequestQuotes={onRequestQuotes}
+          ranking={entry.ranking}
+          sent={Boolean(entry.sentRequestId)}
+          suppliers={entry.suppliers}
+        />
+      ) : null}
+      {entry.kind === 'sellers' ? (
+        <SellersCard busy={busy} choices={entry.choices} onOpenQuotes={onOpenQuotes} onSend={onSendToSeller} sent={Boolean(entry.sentRequestId)} />
+      ) : null}
+      {entry.kind === 'dispatched' ? <DispatchedCard result={entry.result} /> : null}
+      {entry.kind === 'location' ? <LocationCard busy={busy} onPick={onPickLocation} /> : null}
+      {entry.kind === 'contact' ? (
+        <ContactCard busy={busy} contact={entry.contact} onOpenChat={onOpenChat} onSend={onSend} sentConversationId={entry.sentConversationId} />
+      ) : null}
+      {entry.kind === 'matches' ? (
+        <div className="space-y-2">
+          {entry.matches.map((match) => (
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-3" key={match.id}>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14.5px] font-semibold text-slate-900">{match.name}</span>
+                <span className="block truncate text-[12.5px] text-slate-500">
+                  {[match.city, match.sellers.length ? `Vendedores: ${match.sellers.slice(0, 3).join(', ')}` : null].filter(Boolean).join(' · ') || 'Proveedor en ATAR'}
+                </span>
+              </span>
+              <button
+                className={`${primaryButton} h-9 px-3.5 text-[13px]`}
+                disabled={busy}
+                onClick={() => onContact(match, genericMessage(lines))}
+                type="button"
+              >
+                Elegir
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {entry.kind === 'no-suppliers' ? (
+        <div className="rounded-2xl border border-slate-300 bg-white p-4">
+          <p className="text-[14px] text-slate-700">
+            Con una solicitud abierta, cualquier proveedor del rubro puede cotizarte{' '}
+            <b>{entry.lines.length === 1 ? entry.lines[0].product : `los ${entry.lines.length} productos de tu pedido`}</b>.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button className={primaryButton} disabled={busy} onClick={() => onPublish(entry.lines)} type="button">
+              <Icon className="h-4 w-4" name="file" />
+              Publicar solicitud abierta
+            </button>
+            <Link className={secondaryButton} href="/dashboard/comprador/proveedores">
+              Ver todos los proveedores
+            </Link>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const UNIT_SUGGESTIONS = ['metros', 'kg', 'unidades', 'toneladas', 'rollos'];
+
+/** "1.500" o "1500,5" (como escribe un argentino) → número; vacío o inválido → null. */
+function parseQuantity(text: string) {
+  const value = text.trim();
+  if (!value) return null;
+  const number = Number(value.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
+/**
+ * La ficha del pedido: un renglón por producto, con los datos de su familia.
+ * Lo que falta se marca en ámbar. Solo la versión más reciente se puede editar.
+ */
+function OrderCard({
+  lines,
+  busy,
+  editable,
+  onChange,
+  onOpenQuotes,
+  onOpenSellers,
+}: {
+  lines: AdvisorLineView[];
+  busy: boolean;
+  editable: boolean;
+  onChange: (lines: AdvisorLineView[]) => void;
+  onOpenQuotes: () => void;
+  onOpenSellers: () => void;
+}) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const pending = lines.reduce((sum, line) => sum + line.missing.length, 0);
+  const ready = lines.length > 0 && pending === 0;
+  const count = `${lines.length} ${lines.length === 1 ? 'renglón' : 'renglones'}`;
+
+  if (!editable) {
+    return (
+      <p className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white/60 px-3.5 py-2 text-[12.5px] text-slate-500">
+        <Icon className="h-4 w-4" name="file" />
+        Versión anterior de tu pedido · {count}
+      </p>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-slate-300 bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">Tu pedido</p>
+          <p className="mt-0.5 text-[14.5px] font-semibold text-slate-900">{count}</p>
+        </div>
+        <span
+          className={`rounded-full px-2.5 py-1 text-[12px] font-semibold ${ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}
+        >
+          {ready ? 'Listo para cotizar' : `Falta${pending === 1 ? '' : 'n'} ${pending} ${pending === 1 ? 'dato' : 'datos'}`}
+        </span>
+      </div>
+
+      <ol className="mt-3 divide-y divide-slate-100">
+        {lines.map((line, index) =>
+          editing === index ? (
+            <LineEditor
+              index={index}
+              key={`edit-${index}`}
+              line={line}
+              onCancel={() => setEditing(null)}
+              onRemove={() => {
+                setEditing(null);
+                onChange(lines.filter((_, i) => i !== index));
+              }}
+              onSave={(updated) => {
+                setEditing(null);
+                onChange(lines.map((current, i) => (i === index ? updated : current)));
+              }}
+            />
+          ) : (
+            <LineRow busy={busy} index={index} key={`row-${index}`} line={line} onEdit={() => setEditing(index)} />
+          ),
+        )}
+      </ol>
+
+      {lines.length === 0 ? <p className="text-[13.5px] text-slate-500">Sacaste todos los renglones. Contale a ATARIA qué necesitás.</p> : null}
+
+      {lines.length > 0 && editing === null ? (
+        <div className="mt-3 border-t border-slate-100 pt-3">
+          {!ready ? (
+            <p className="mb-2.5 text-[12.5px] text-slate-500">
+              Contestale a ATARIA o completá los datos con el lápiz. Si preferís, mandalo igual: el vendedor completa lo que falte.
+            </p>
+          ) : null}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <button
+              className={`flex items-center gap-3 rounded-xl border p-3 text-left transition disabled:opacity-50 ${ready ? 'border-[#1f5bff] bg-[#1f5bff] text-white hover:bg-[#1748d6]' : 'border-slate-300 bg-white hover:border-[#1f5bff]'}`}
+              disabled={busy}
+              onClick={onOpenSellers}
+              type="button"
+            >
+              <Icon className="h-5 w-5" name="send" />
+              <span>
+                <span className="block text-[14px] font-bold">Enviar a mi vendedor</span>
+                <span className={`block text-[12px] ${ready ? 'text-white/80' : 'text-slate-500'}`}>Al vendedor con el que ya trabajás</span>
+              </span>
+            </button>
+            <button
+              className="flex items-center gap-3 rounded-xl border border-slate-300 bg-white p-3 text-left transition hover:border-[#1f5bff] disabled:opacity-50"
+              disabled={busy}
+              onClick={onOpenQuotes}
+              type="button"
+            >
+              <Icon className="h-5 w-5 text-[#1f5bff]" name="tag" />
+              <span>
+                <span className="block text-[14px] font-bold text-slate-950">Pedir cotizaciones</span>
+                <span className="block text-[12px] text-slate-500">La misma ficha a varios proveedores</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function LineRow({ line, index, busy, onEdit }: { line: AdvisorLineView; index: number; busy: boolean; onEdit: () => void }) {
+  const missing = new Set(line.missing);
+  const sheetLabels = new Set(line.fields.map((field) => field.label));
+  const chips: { label: string; value: string | null }[] = [
+    ...line.fields
+      .filter((field) => line.specs[field.label]?.trim() || missing.has(field.label))
+      .map((field) => ({ label: field.label, value: line.specs[field.label]?.trim() || null })),
+    // Datos que dio el comprador y no están en la ficha (también le sirven al vendedor).
+    ...Object.entries(line.specs)
+      .filter(([label, value]) => !sheetLabels.has(label) && value.trim())
+      .map(([label, value]) => ({ label, value })),
+  ];
+  const amount =
+    line.quantity !== null ? `${line.quantity.toLocaleString('es-AR')} ${line.unit || ''}`.trim() : null;
+
+  return (
+    <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">{index + 1}</span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[14.5px] font-semibold text-slate-950">{line.product}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[13px] text-slate-600">
+          {amount ? <span>{amount}</span> : <span className="font-semibold text-amber-700">Falta la cantidad</span>}
+          {missing.has('Unidad') ? <span className="font-semibold text-amber-700">· ¿metros o kilos?</span> : null}
+          {line.family ? <span className="text-slate-400">· {line.family}</span> : null}
+        </p>
+        {chips.length ? (
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            {chips.map((chip) =>
+              chip.value ? (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[12.5px] text-slate-700" key={chip.label}>
+                  {chip.label}: <b className="font-semibold">{chip.value}</b>
+                </span>
+              ) : (
+                <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[12.5px] font-semibold text-amber-800" key={chip.label}>
+                  Falta: {chip.label}
+                </span>
+              ),
+            )}
+          </div>
+        ) : null}
+        {line.notes ? <p className="mt-1.5 text-[12.5px] text-slate-500">{line.notes}</p> : null}
+      </div>
+      <button
+        aria-label={`Editar renglón ${index + 1}`}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+        disabled={busy}
+        onClick={onEdit}
+        title="Editar"
+        type="button"
+      >
+        <Icon className="h-4 w-4" name="pencil" />
+      </button>
+    </li>
+  );
+}
+
+const inputClass =
+  'h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-[14px] text-slate-900 outline-none placeholder:text-slate-400 focus:border-[#1f5bff] focus:ring-2 focus:ring-[#1f5bff]/15';
+
+function LineEditor({
+  line,
+  index,
+  onSave,
+  onCancel,
+  onRemove,
+}: {
+  line: AdvisorLineView;
+  index: number;
+  onSave: (line: AdvisorLineView) => void;
+  onCancel: () => void;
+  onRemove: () => void;
+}) {
+  const baseId = useId();
+  const [product, setProduct] = useState(line.product);
+  const [quantity, setQuantity] = useState(line.quantity !== null ? line.quantity.toLocaleString('es-AR') : '');
+  const [unit, setUnit] = useState(line.unit);
+  const [specs, setSpecs] = useState<Record<string, string>>(line.specs);
+  const [notes, setNotes] = useState(line.notes);
+  const sheetLabels = new Set(line.fields.map((field) => field.label));
+  const extraLabels = Object.keys(line.specs).filter((label) => !sheetLabels.has(label));
+
+  function save() {
+    const cleanSpecs = Object.fromEntries(
+      Object.entries(specs)
+        .map(([label, value]) => [label, value.trim()] as const)
+        .filter(([, value]) => value),
+    );
+    onSave({
+      ...line,
+      product: product.trim() || line.product,
+      quantity: parseQuantity(quantity),
+      unit: unit.trim(),
+      specs: cleanSpecs,
+      notes: notes.trim(),
+    });
+  }
+
+  const field = (label: string, options: string[] | undefined, hint: string | undefined, required: boolean) => {
+    const id = `${baseId}-${label}`;
+    return (
+      <label className="block" key={label}>
+        <span className="mb-1 block text-[12.5px] font-semibold text-slate-600">
+          {label}
+          {required ? <span className="text-amber-700"> *</span> : null}
+        </span>
+        <input
+          className={inputClass}
+          list={options?.length ? `${id}-options` : undefined}
+          onChange={(event) => setSpecs((current) => ({ ...current, [label]: event.target.value }))}
+          placeholder={hint ?? (options?.length ? options.slice(0, 3).join(' / ') : '')}
+          value={specs[label] ?? ''}
+        />
+        {options?.length ? (
+          <datalist id={`${id}-options`}>
+            {options.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        ) : null}
+      </label>
+    );
+  };
+
+  return (
+    <li className="rounded-xl bg-slate-50 p-3 first:mt-0 sm:p-4">
+      <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">Renglón {index + 1}</p>
+      <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        <label className="block sm:col-span-2">
+          <span className="mb-1 block text-[12.5px] font-semibold text-slate-600">Producto</span>
+          <input className={inputClass} maxLength={160} onChange={(event) => setProduct(event.target.value)} value={product} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[12.5px] font-semibold text-slate-600">
+            Cantidad<span className="text-amber-700"> *</span>
+          </span>
+          <input className={inputClass} inputMode="decimal" onChange={(event) => setQuantity(event.target.value)} placeholder="Ej.: 1.500" value={quantity} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[12.5px] font-semibold text-slate-600">Unidad</span>
+          <input className={inputClass} list={`${baseId}-units`} maxLength={40} onChange={(event) => setUnit(event.target.value)} placeholder="metros o kg" value={unit} />
+          <datalist id={`${baseId}-units`}>
+            {UNIT_SUGGESTIONS.map((option) => (
+              <option key={option} value={option} />
+            ))}
+          </datalist>
+        </label>
+        {line.fields.map((sheetField) => field(sheetField.label, sheetField.options, sheetField.hint, sheetField.required))}
+        {extraLabels.map((label) => field(label, undefined, undefined, false))}
+        <label className="block sm:col-span-2">
+          <span className="mb-1 block text-[12.5px] font-semibold text-slate-600">Notas para el vendedor</span>
+          <textarea
+            className="min-h-[64px] w-full rounded-lg border border-slate-300 bg-white p-3 text-[14px] text-slate-900 outline-none focus:border-[#1f5bff] focus:ring-2 focus:ring-[#1f5bff]/15"
+            maxLength={1000}
+            onChange={(event) => setNotes(event.target.value)}
+            value={notes}
+          />
+        </label>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button className={`${primaryButton} h-10 px-4 text-[13.5px]`} onClick={save} type="button">
+          <Icon className="h-4 w-4" name="check" />
+          Guardar
+        </button>
+        <button className={`${secondaryButton} h-10 px-4 text-[13.5px]`} onClick={onCancel} type="button">
+          Cancelar
+        </button>
+        <button className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-[13px] font-semibold text-rose-600 hover:bg-rose-50" onClick={onRemove} type="button">
+          <Icon className="h-4 w-4" name="trash" />
+          Quitar renglón
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function OptionsCard({
+  lines,
+  options,
+  location,
+  busy,
+  onChoose,
+}: {
+  lines: AdvisorLineRecord[];
+  options: AdvisorOptionsRecord;
+  location: AdvisorLocationRecord | null;
+  busy: boolean;
+  onChoose: (ranking: AdvisorRanking) => void;
+}) {
+  const many = (count: number, one: string, several: string) => (count === 1 ? one : `Los ${Math.min(5, count) || 5} ${several}`);
+  const product =
+    lines.length === 1 ? (lines[0].quantity ? `${lines[0].quantity.toLocaleString('es-AR')} ${lines[0].product}` : lines[0].product) : 'tu pedido';
+  const cards: { ranking: AdvisorRanking; icon: 'pin' | 'tag' | 'star'; title: string; hint: string; count: number }[] = [
+    {
+      ranking: 'nearest',
+      icon: 'pin',
+      title: many(options.nearest.count, 'El más cercano', 'más cercanos'),
+      hint: location && !options.nearest.needsLocation ? `a ${location.label}` : 'te pido tu localidad',
+      count: options.nearest.count,
+    },
+    {
+      ranking: 'cheapest',
+      icon: 'tag',
+      title: many(options.cheapest.count, 'El de mejor precio', 'con mejor precio'),
+      hint: options.cheapest.count ? `${options.cheapest.count} publicaron precio de referencia` : 'nadie publicó precios todavía',
+      count: options.cheapest.count,
+    },
+    {
+      ranking: 'top_rated',
+      icon: 'star',
+      title: many(options.top_rated.count, 'El mejor calificado', 'mejor calificados'),
+      hint: options.top_rated.count ? `${options.top_rated.count} con calificaciones de compradores` : 'sin calificaciones todavía',
+      count: options.top_rated.count,
+    },
+  ];
+
+  return (
+    <div className="rounded-2xl border border-slate-300 bg-white p-4">
+      <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+        {options.total} {options.total === 1 ? 'proveedor vende' : 'proveedores venden'} {lines.length > 1 ? 'algo de ' : ''}lo que buscás
+      </p>
+      <p className="mt-0.5 text-[14.5px] font-semibold text-slate-900">{orderSummary(lines)}</p>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        {cards.map((card) => (
+          <button
+            className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-left transition hover:border-[#1f5bff] hover:bg-[#f5f7ff] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 disabled:hover:bg-transparent"
+            disabled={busy || card.count === 0}
+            key={card.ranking}
+            onClick={() => onChoose(card.ranking)}
+            title={`Te muestro ${card.title.toLowerCase()} de ${product}`}
+            type="button"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#eef2ff] text-[#1f5bff]">
+              <Icon className="h-[18px] w-[18px]" name={card.icon} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[14px] font-semibold text-slate-900">{card.title}</span>
+              <span className="block text-[12px] text-slate-500">{card.hint}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SupplierLogo({ name, logoUrl }: { name: string; logoUrl: string | null }) {
+  if (logoUrl) {
+    // Logos de terceros (URL libre): sin optimizador.
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img alt="" className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-contain" src={logoUrl} />;
+  }
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase())
+    .join('');
+  return <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-[14px] font-bold text-white">{initials || '?'}</span>;
+}
+
+function SuppliersCard({
+  ranking,
+  suppliers,
+  busy,
+  sent,
+  onContact,
+  onRequestQuotes,
+}: {
+  ranking: AdvisorRanking;
+  suppliers: AdvisorSupplierRecord[];
+  busy: boolean;
+  sent: boolean;
+  onContact: (supplier: { id: string; name: string; sellers: string[] }) => void;
+  onRequestQuotes: (suppliers: AdvisorSupplierRecord[]) => void;
+}) {
+  // Los 3 primeros vienen marcados: es lo que suele pedir un comprador para comparar.
+  const [selected, setSelected] = useState<string[]>(() => suppliers.slice(0, 3).map((supplier) => supplier.id));
+  const chosen = suppliers.filter((supplier) => selected.includes(supplier.id));
+  const toggle = (id: string) =>
+    setSelected((current) => (current.includes(id) ? current.filter((value) => value !== id) : current.length >= MAX_QUOTE_SUPPLIERS ? current : [...current, id]));
+
+  return (
+    <div className="space-y-2.5">
+      <ol className="space-y-2.5">
+        {suppliers.map((supplier, index) => {
+          const isChosen = selected.includes(supplier.id);
+          const place = [supplier.city, supplier.province && supplier.province !== supplier.city ? supplier.province : null].filter(Boolean).join(', ');
+          return (
+            <li className={`rounded-2xl border bg-white p-4 transition ${isChosen && !sent ? 'border-[#1f5bff] ring-2 ring-[#1f5bff]/10' : 'border-slate-300'}`} key={supplier.id}>
+              <div className="flex items-start gap-3">
+                <span className="relative">
+                  <SupplierLogo logoUrl={supplier.logoUrl} name={supplier.name} />
+                  <span className="absolute -left-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#1f5bff] text-[11px] font-bold text-white">
+                    {index + 1}
+                  </span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-[15px] font-bold text-slate-950">{supplier.name}</span>
+                    {supplier.isVerified ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        <Icon className="h-3 w-3" name="check" />
+                        Verificado
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-0.5 block text-[12.5px] text-slate-500">
+                    {[place || null, supplier.distanceKm !== null ? `a ${supplier.distanceKm.toLocaleString('es-AR')} km` : null].filter(Boolean).join(' · ') ||
+                      'Ubicación no informada'}
+                  </span>
+                </span>
+              </div>
+  
+              <div className="mt-3 flex flex-wrap gap-2 text-[12.5px]">
+                {supplier.referencePrice ? (
+                  <span className={`rounded-lg px-2.5 py-1 ${ranking === 'cheapest' ? 'bg-[#eef2ff] font-semibold text-[#1f5bff]' : 'bg-slate-100 text-slate-700'}`}>
+                    Desde {formatPrice(supplier.referencePrice.unitPrice, supplier.referencePrice.currency)} / {supplier.referencePrice.unit}
+                    {supplier.referencePrice.minQuantity ? ` (mín. ${supplier.referencePrice.minQuantity.toLocaleString('es-AR')})` : ''}
+                  </span>
+                ) : null}
+                {supplier.rating ? (
+                  <span className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 ${ranking === 'top_rated' ? 'bg-amber-50 font-semibold text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
+                    <Stars size={13} value={supplier.rating.average} />
+                    {supplier.rating.average.toLocaleString('es-AR')} ({supplier.rating.count})
+                  </span>
+                ) : null}
+                {supplier.distanceKm !== null && ranking === 'nearest' ? (
+                  <span className="rounded-lg bg-[#eef2ff] px-2.5 py-1 font-semibold text-[#1f5bff]">a {supplier.distanceKm.toLocaleString('es-AR')} km</span>
+                ) : null}
+                {supplier.leadTimeDays ? <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700">Entrega en ~{supplier.leadTimeDays} días</span> : null}
+                {supplier.coverage && supplier.coverage.total > 1 ? (
+                  <span
+                    className={`rounded-lg px-2.5 py-1 ${supplier.coverage.covered === supplier.coverage.total ? 'bg-emerald-50 font-semibold text-emerald-700' : 'bg-slate-100 text-slate-700'}`}
+                  >
+                    Trabaja {supplier.coverage.covered === supplier.coverage.total ? 'todos los' : `${supplier.coverage.covered} de ${supplier.coverage.total}`} renglones
+                  </span>
+                ) : null}
+              </div>
+  
+              {supplier.referencePrice ? (
+                <p className="mt-1.5 text-[11.5px] text-slate-400">Precio de referencia publicado por el proveedor; el vendedor te confirma la cotización.</p>
+              ) : null}
+  
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label
+                  className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13.5px] font-semibold transition ${isChosen ? 'border-[#1f5bff] bg-[#eef2ff] text-[#1f5bff]' : 'border-slate-300 text-slate-700 hover:border-[#1f5bff]'} ${sent ? 'pointer-events-none opacity-60' : ''}`}
+                >
+                  <input checked={isChosen} className="h-4 w-4 accent-[#1f5bff]" disabled={busy || sent} onChange={() => toggle(supplier.id)} type="checkbox" />
+                  Pedirle cotización
+                </label>
+                <button className={`${secondaryButton} h-10 px-3.5 text-[13px]`} disabled={busy} onClick={() => onContact(supplier)} type="button">
+                  <Icon className="h-4 w-4" name="chat" />
+                  Escribirle
+                </button>
+                <Link className={`${secondaryButton} h-10 px-4 text-[13.5px]`} href={`/dashboard/comprador/proveedores/${supplier.slug}`}>
+                  Ver ficha
+                </Link>
+                {supplier.sellers.length ? (
+                  <span className="text-[12px] text-slate-500">Te atiende {supplier.sellers.slice(0, 2).join(' o ')}</span>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {!sent ? (
+        <div className="sticky bottom-[150px] z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-300 bg-white p-3 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.25)] lg:bottom-[96px]">
+          <span className="min-w-0 flex-1 text-[13px] text-slate-600">
+            {chosen.length
+              ? `Le mando la ficha a ${chosen.length === 1 ? chosen[0].name : `${chosen.length} proveedores`}; cada vendedor cotiza lo que trabaja.`
+              : 'Marcá a quiénes querés pedirles cotización.'}
+            {selected.length >= MAX_QUOTE_SUPPLIERS ? ` Máximo ${MAX_QUOTE_SUPPLIERS}.` : ''}
+          </span>
+          <button className={`${primaryButton} h-10 px-4 text-[13.5px]`} disabled={busy || chosen.length === 0} onClick={() => onRequestQuotes(chosen)} type="button">
+            <Icon className="h-4 w-4" name="send" />
+            Pedir cotización{chosen.length > 1 ? ` a ${chosen.length}` : ''}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SellersCard({
+  choices,
+  busy,
+  sent,
+  onSend,
+  onOpenQuotes,
+}: {
+  choices: AdvisorBuyerSellerRecord[];
+  busy: boolean;
+  sent: boolean;
+  onSend: (choice: AdvisorBuyerSellerRecord) => void;
+  onOpenQuotes: () => void;
+}) {
+  const [picked, setPicked] = useState(0);
+  if (choices.length === 0) {
+    return (
+      <div className="rounded-2xl border border-slate-300 bg-white p-4">
+        <p className="text-[14px] text-slate-700">
+          Tus vendedores aparecen acá cuando ya te atendieron un pedido o te escribieron por ATAR. Mientras tanto, pedí cotizaciones: si tu vendedor es de una de
+          esas empresas, le llega a él.
+        </p>
+        <button className={`${primaryButton} mt-3 h-10 px-4 text-[13.5px]`} disabled={busy} onClick={onOpenQuotes} type="button">
+          <Icon className="h-4 w-4" name="tag" />
+          Pedir cotizaciones
+        </button>
+      </div>
+    );
+  }
+  const choice = choices[Math.min(picked, choices.length - 1)];
+  return (
+    <div className="rounded-2xl border border-slate-300 bg-white p-4">
+      <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">Tus vendedores</p>
+      <div className="mt-2 space-y-2" role="radiogroup">
+        {choices.map((option, index) => (
+          <label
+            className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${index === picked ? 'border-[#1f5bff] bg-[#f5f7ff]' : 'border-slate-200 hover:border-slate-300'}`}
+            key={`${option.supplierCompanyId}:${option.sellerUserId}`}
+          >
+            <input checked={index === picked} className="h-4 w-4 accent-[#1f5bff]" disabled={busy || sent} name="seller" onChange={() => setPicked(index)} type="radio" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14.5px] font-semibold text-slate-900">{option.sellerName}</span>
+              <span className="block truncate text-[12.5px] text-slate-500">
+                {[option.supplierName, option.city].filter(Boolean).join(' · ')} · último contacto{' '}
+                {new Date(option.lastContactAt).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {!sent ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button className={`${primaryButton} h-10 px-4 text-[13.5px]`} disabled={busy} onClick={() => onSend(choice)} type="button">
+            <Icon className="h-4 w-4" name="send" />
+            Enviar pedido a {choice.sellerName.split(' ')[0]}
+          </button>
+          <button className={`${secondaryButton} h-10 px-3.5 text-[13px]`} disabled={busy} onClick={onOpenQuotes} type="button">
+            Pedir cotizaciones a otros
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DispatchedCard({ result }: { result: AdvisorDispatchRecord }) {
+  const toSeller = result.mode === 'seller';
+  return (
+    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-[14.5px] font-semibold text-slate-900">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white">
+            <Icon className="h-3.5 w-3.5" name="check" />
+          </span>
+          {toSeller ? 'Pedido enviado' : 'Pedido de cotización enviado'}
+        </p>
+        <span className="rounded-full bg-white px-2.5 py-1 text-[12px] font-semibold text-amber-800">
+          {toSeller ? 'Esperando que el proveedor confirme' : 'Esperando cotizaciones'}
+        </span>
+      </div>
+      <ul className="mt-2.5 space-y-1 text-[13.5px] text-slate-700">
+        {result.recipients.map((recipient) => (
+          <li key={recipient.supplierCompanyId}>
+            <b className="font-semibold">{recipient.supplierName}</b>
+            <span className="text-slate-500"> · {recipient.sellerName ? `te atiende ${recipient.sellerName}` : 'la empresa le asigna un vendedor'}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {toSeller ? null : (
+          <Link className={`${primaryButton} h-10 px-4 text-[13.5px]`} href={`/dashboard/comprador/solicitudes/${result.requestId}/comparar`}>
+            Comparar cotizaciones
+          </Link>
+        )}
+        <Link className={`${toSeller ? primaryButton : secondaryButton} h-10 px-4 text-[13.5px]`} href={`/dashboard/comprador/solicitudes/${result.requestId}`}>
+          Ver el pedido
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function LocationCard({ busy, onPick }: { busy: boolean; onPick: (locality: LocalityRecord, remember: boolean) => void }) {
+  const [remember, setRemember] = useState(true);
+  return (
+    <div className="rounded-2xl border border-slate-300 bg-white p-4">
+      <p className="text-[14px] font-semibold text-slate-900">¿Dónde estás o dónde recibís?</p>
+      <div className="mt-2.5">
+        <LocationPicker autoFocus disabled={busy} onSelect={(locality) => onPick(locality, remember)} />
+      </div>
+      <label className="mt-2.5 flex items-center gap-2 text-[12.5px] text-slate-600">
+        <input checked={remember} className="h-4 w-4 accent-[#1f5bff]" onChange={(event) => setRemember(event.target.checked)} type="checkbox" />
+        Guardarla como la ubicación de mi empresa
+      </label>
+    </div>
+  );
+}
+
+function ContactCard({
+  contact,
+  busy,
+  sentConversationId,
+  onSend,
+  onOpenChat,
+}: {
+  contact: AdvisorContactRecord;
+  busy: boolean;
+  sentConversationId?: string;
+  onSend: (contact: AdvisorContactRecord, body: string) => void;
+  onOpenChat: (conversationId: string) => void;
+}) {
+  const [body, setBody] = useState(contact.message);
+  const sent = Boolean(sentConversationId);
+  return (
+    <div className={`rounded-2xl border p-4 ${sent ? 'border-emerald-200 bg-emerald-50/60' : 'border-[#1f5bff]/40 bg-white'}`}>
+      <p className="text-[12px] font-semibold uppercase tracking-[0.08em] text-slate-400">{sent ? 'Mensaje enviado' : 'Mensaje para el vendedor'}</p>
+      <p className="mt-0.5 text-[14.5px] font-semibold text-slate-900">
+        {contact.supplierName}
+        {contact.sellers.length ? <span className="font-normal text-slate-500"> · {contact.sellers.slice(0, 2).join(', ')}</span> : null}
+      </p>
+      {sent ? (
+        <p className="mt-2 whitespace-pre-line text-[14px] text-slate-700">{contact.message}</p>
+      ) : (
+        <textarea
+          className="mt-2 min-h-[120px] w-full rounded-xl border border-slate-300 p-3 text-[14px] text-slate-800 outline-none focus:border-[#1f5bff] focus:ring-4 focus:ring-[#1f5bff]/10"
+          disabled={busy}
+          maxLength={4000}
+          onChange={(event) => setBody(event.target.value)}
+          value={body}
+        />
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {sent ? (
+          <button className={primaryButton} onClick={() => onOpenChat(sentConversationId!)} type="button">
+            <Icon className="h-4 w-4" name="chat" />
+            Ir al chat
+          </button>
+        ) : (
+          <button className={primaryButton} disabled={busy || !body.trim()} onClick={() => onSend(contact, body)} type="button">
+            <Icon className="h-4 w-4" name="send" />
+            Enviar al vendedor
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
