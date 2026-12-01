@@ -50,6 +50,8 @@ type CreateNotificationForUsersInput = NotificationContent & {
 type NewMessageNotificationInput = {
   companyId: string;
   roles: MembershipRole[];
+  /** Si viene, solo esas personas (dentro de los roles). */
+  userIds?: string[];
   excludeUserId?: string;
   conversationId: string;
   senderCompanyName: string;
@@ -287,6 +289,7 @@ export class NotificationsService {
     const recipients = await this.resolveRecipients({
       companyId: input.companyId,
       roles: input.roles,
+      userIds: input.userIds,
       excludeUserId: input.excludeUserId,
     });
 
@@ -409,8 +412,16 @@ export class NotificationsService {
       where: {
         companyId: input.companyId,
         ...(input.roles?.length ? { role: { in: input.roles } } : {}),
-        ...(input.userIds?.length ? { userId: { in: input.userIds } } : {}),
-        ...(input.excludeUserId ? { userId: { not: input.excludeUserId } } : {}),
+        // Las dos condiciones sobre userId van juntas: con dos spreads la
+        // segunda pisaba a la primera y se avisaba a toda la empresa.
+        ...(input.userIds?.length || input.excludeUserId
+          ? {
+              userId: {
+                ...(input.userIds?.length ? { in: input.userIds } : {}),
+                ...(input.excludeUserId ? { not: input.excludeUserId } : {}),
+              },
+            }
+          : {}),
       },
       select: {
         user: {

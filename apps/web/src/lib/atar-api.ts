@@ -809,7 +809,22 @@ export type AdvisorDispatchRecord = {
   requestId: string;
   title: string;
   mode: 'seller' | 'quotes';
-  recipients: Array<{ supplierCompanyId: string; supplierName: string; sellerName: string | null }>;
+  recipients: Array<{
+    supplierCompanyId: string;
+    supplierName: string;
+    sellerName: string | null;
+    /** El chat con ese vendedor, donde quedó el mensaje con el PDF. */
+    conversationId: string | null;
+  }>;
+};
+
+/** Vendedores de una empresa, para que el comprador elija con quién hablar. */
+export type AdvisorSupplierSellersRecord = {
+  supplierCompanyId: string;
+  supplierName: string;
+  sellers: Array<{ userId: string; name: string }>;
+  /** El que ya lo atiende o el único que hay; null: tiene que elegir el comprador. */
+  defaultSellerUserId: string | null;
 };
 
 export type AdvisorDispatchPayload = {
@@ -1774,7 +1789,19 @@ export const atarApi = {
       body: JSON.stringify(payload),
     }, token);
   },
-  advisorRequestQuotes(payload: AdvisorDispatchPayload & { supplierCompanyIds: string[] }, token: string) {
+  advisorSupplierSellers(supplierCompanyIds: string[], token: string) {
+    return request<AdvisorSupplierSellersRecord[]>('/assistant/advisor/supplier-sellers', {
+      method: 'POST',
+      body: JSON.stringify({ supplierCompanyIds }),
+    }, token);
+  },
+  advisorRequestQuotes(
+    payload: AdvisorDispatchPayload & {
+      supplierCompanyIds: string[];
+      sellers?: Array<{ supplierCompanyId: string; sellerUserId: string }>;
+    },
+    token: string,
+  ) {
     return request<AdvisorDispatchRecord>('/assistant/advisor/request-quotes', {
       method: 'POST',
       body: JSON.stringify(payload),

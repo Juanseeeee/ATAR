@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -13,6 +14,7 @@ import {
 } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { resolveCompanyId } from '../common/workspace.util';
+import { ConversationsService } from '../conversations/conversations.service';
 import { LocationsService } from '../locations/locations.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -29,6 +31,7 @@ import {
   AdvisorRequestQuotesDto,
   AdvisorSendToSellerDto,
 } from './dto/advisor-orders.dto';
+import { buildOrderPdf, orderPdfFileName } from './order-pdf';
 
 /**
  * Las dos salidas del pedido que arma ATARIA:
@@ -55,11 +58,24 @@ export type BuyerSeller = {
   lastContactAt: string;
 };
 
+/** Un vendedor (o el dueño, si la empresa no tiene vendedores) que atiende clientes. */
+export type SellerOption = { userId: string; name: string };
+
+export type SupplierSellers = {
+  supplierCompanyId: string;
+  supplierName: string;
+  sellers: SellerOption[];
+  /** El que ya atiende a este cliente, o el único que hay; null: elige el cliente. */
+  defaultSellerUserId: string | null;
+};
+
 export type DispatchRecipient = {
   supplierCompanyId: string;
   supplierName: string;
-  /** null: la empresa no tiene un vendedor para este cliente; lo reparte el gerente. */
+  /** null solo si la empresa no tiene a nadie dado de alta para atender. */
   sellerName: string | null;
+  /** El chat con ese vendedor, donde quedó el mensaje con el PDF. */
+  conversationId: string | null;
 };
 
 const SELLING_ROLES = [MembershipRole.SELLER, MembershipRole.SUPPLIER];
@@ -138,13 +154,47 @@ export function orderItems(lines: OrderLine[]) {
   });
 }
 
+/** El mensaje con el que el comprador le manda el pedido al vendedor por el chat. */
+export function orderChatMessage(
+  lines: OrderLine[],
+  mode: 'seller' | 'quotes',
+  sellerName: string | null,
+  location: string | null,
+) {
+  const firstName = sellerName?.split(' ')[0];
+  const hello = firstName ? `Hola ${firstName}` : 'Hola';
+  const intro =
+    mode === 'seller'
+      ? `${hello}, te paso un pedido:`
+      : `${hello}, quiero pedir una cotización de:`;
+  const parts = [
+    intro,
+    ...lines.map((line, index) => {
+      const specs = lineSpecs(line);
+      return `${index + 1}. ${formatQuantity(line)} de ${line.product}${specs ? ` — ${specs}` : ''}${line.notes ? ` (${line.notes})` : ''}`;
+    }),
+  ];
+  if (location) parts.push(`Entrega en ${location}.`);
+  parts.push(
+    '',
+    mode === 'seller'
+      ? 'Te adjunto el pedido en PDF. ¿Me confirmás precio y plazo de entrega?'
+      : 'Te adjunto el detalle en PDF. Podés cotizar todo o solo algunos renglones. ¿Me pasás precio, plazo de entrega y condiciones de pago?',
+  );
+  const text = parts.join('\n');
+  return text.length > 4000 ? `${text.slice(0, 3997)}...` : text;
+}
+
 @Injectable()
 export class AdvisorOrdersService {
+  private readonly logger = new Logger(AdvisorOrdersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly requests: RequestsService,
     private readonly notifications: NotificationsService,
     private readonly locations: LocationsService,
+    private readonly conversations: ConversationsService,
   ) {}
 
   /**
@@ -269,11 +319,10 @@ export class AdvisorOrdersService {
   }
 
   /**
-   * Quien atiende a este cliente en esa empresa: el ultimo vendedor que le
-   * atendio una solicitud o le escribio; si la empresa tiene un solo
-   * vendedor, ese. Si no hay forma de saberlo, null (lo reparte el gerente).
+   * Quienes atienden clientes en esa empresa: sus vendedores dados de alta.
+   * Una empresa sin vendedores la atiende el dueño.
    */
-  async resolveSeller(supplierCompanyId: string, buyerCompanyId: string) {
+  async sellerCandidates(supplierCompanyId: string): Promise<SellerOption[]> {
     const members = await this.prisma.membership.findMany({
       where: {
         companyId: supplierCompanyId,
@@ -283,12 +332,33 @@ export class AdvisorOrdersService {
       select: {
         userId: true,
         role: true,
+        createdAt: true,
         user: { select: { firstName: true, lastName: true } },
       },
+      orderBy: { createdAt: 'asc' },
     });
-    const byId = new Map(members.map((m) => [m.userId, m]));
-    if (byId.size === 0) return null;
-    const ids = [...byId.keys()];
+    const sellers = members.filter((m) => m.role === MembershipRole.SELLER);
+    const pool = sellers.length > 0 ? sellers : members;
+    const unique = new Map(
+      pool.map((m) => [m.userId, { userId: m.userId, name: fullName(m.user) }]),
+    );
+    return [...unique.values()];
+  }
+
+  /**
+   * Quien atiende a este cliente en esa empresa: el ultimo vendedor que le
+   * atendio una solicitud o le escribio; si la empresa tiene un solo
+   * vendedor, ese. Si tiene varios y nunca trabajaron juntos, null: elige el
+   * cliente.
+   */
+  async resolveSeller(
+    supplierCompanyId: string,
+    buyerCompanyId: string,
+    candidates?: SellerOption[],
+  ): Promise<SellerOption | null> {
+    const pool = candidates ?? (await this.sellerCandidates(supplierCompanyId));
+    if (pool.length === 0) return null;
+    const ids = pool.map((c) => c.userId);
 
     const [assignment, message] = await Promise.all([
       this.prisma.requestAssignment.findFirst({
@@ -313,17 +383,39 @@ export class AdvisorOrdersService {
       assignment && (!message || assignment.updatedAt >= message.createdAt)
         ? assignment.sellerUserId
         : (message?.senderUserId ?? null);
-    if (fromHistory && byId.has(fromHistory)) {
-      return {
-        userId: fromHistory,
-        name: fullName(byId.get(fromHistory)!.user),
-      };
-    }
+    const known = pool.find((c) => c.userId === fromHistory);
+    if (known) return known;
+    return pool.length === 1 ? pool[0] : null;
+  }
 
-    const sellers = members.filter((m) => m.role === MembershipRole.SELLER);
-    const only =
-      sellers.length === 1 ? sellers[0] : byId.size === 1 ? members[0] : null;
-    return only ? { userId: only.userId, name: fullName(only.user) } : null;
+  /** Los vendedores de cada empresa elegida y cual atiende ya a este cliente. */
+  async supplierSellers(
+    user: AuthUser,
+    supplierCompanyIds: string[],
+    activeCompanyId?: string,
+  ): Promise<SupplierSellers[]> {
+    const buyerCompanyId = resolveCompanyId(
+      user,
+      MembershipRole.BUYER,
+      activeCompanyId,
+    );
+    const suppliers = await this.suppliers(supplierCompanyIds, buyerCompanyId);
+    return Promise.all(
+      suppliers.map(async (supplier) => {
+        const sellers = await this.sellerCandidates(supplier.id);
+        const current = await this.resolveSeller(
+          supplier.id,
+          buyerCompanyId,
+          sellers,
+        );
+        return {
+          supplierCompanyId: supplier.id,
+          supplierName: supplier.name,
+          sellers,
+          defaultSellerUserId: current?.userId ?? null,
+        };
+      }),
+    );
   }
 
   async sendToSeller(
@@ -341,27 +433,11 @@ export class AdvisorOrdersService {
       [dto.supplierCompanyId],
       buyerCompanyId,
     );
-
-    let seller: { userId: string; name: string } | null = null;
-    if (dto.sellerUserId) {
-      const membership = await this.prisma.membership.findFirst({
-        where: {
-          userId: dto.sellerUserId,
-          companyId: supplier.id,
-          role: { in: SELLING_ROLES },
-          user: { status: UserStatus.ACTIVE },
-        },
-        select: { user: { select: { firstName: true, lastName: true } } },
-      });
-      if (!membership) {
-        throw new BadRequestException(
-          'Ese vendedor ya no atiende en esa empresa.',
-        );
-      }
-      seller = { userId: dto.sellerUserId, name: fullName(membership.user) };
-    } else {
-      seller = await this.resolveSeller(supplier.id, buyerCompanyId);
-    }
+    const seller = await this.pickSeller(
+      supplier,
+      buyerCompanyId,
+      dto.sellerUserId,
+    );
 
     return this.dispatch({
       user,
@@ -390,10 +466,17 @@ export class AdvisorOrdersService {
       dto.supplierCompanyIds,
       buyerCompanyId,
     );
+    const chosen = new Map(
+      (dto.sellers ?? []).map((c) => [c.supplierCompanyId, c.sellerUserId]),
+    );
     const targets = await Promise.all(
       suppliers.map(async (supplier) => ({
         supplier,
-        seller: await this.resolveSeller(supplier.id, buyerCompanyId),
+        seller: await this.pickSeller(
+          supplier,
+          buyerCompanyId,
+          chosen.get(supplier.id),
+        ),
       })),
     );
     return this.dispatch({
@@ -406,6 +489,39 @@ export class AdvisorOrdersService {
       localityId: dto.localityId,
       buyerSaid: dto.buyerSaid,
     });
+  }
+
+  /**
+   * El vendedor que recibe el pedido: el que eligio el cliente (si atiende en
+   * esa empresa) o el que ya lo atiende. Si la empresa tiene varios y no hay
+   * forma de saber cual, el cliente tiene que elegir.
+   */
+  private async pickSeller(
+    supplier: { id: string; name: string },
+    buyerCompanyId: string,
+    sellerUserId?: string,
+  ): Promise<SellerOption | null> {
+    const candidates = await this.sellerCandidates(supplier.id);
+    if (sellerUserId) {
+      const chosen = candidates.find((c) => c.userId === sellerUserId);
+      if (!chosen) {
+        throw new BadRequestException(
+          `Ese vendedor ya no atiende en ${supplier.name}.`,
+        );
+      }
+      return chosen;
+    }
+    const seller = await this.resolveSeller(
+      supplier.id,
+      buyerCompanyId,
+      candidates,
+    );
+    if (!seller && candidates.length > 1) {
+      throw new BadRequestException(
+        `Elegí con qué vendedor de ${supplier.name} querés hablar.`,
+      );
+    }
+    return seller;
   }
 
   private async suppliers(ids: string[], buyerCompanyId: string) {
@@ -490,63 +606,167 @@ export class AdvisorOrdersService {
       params.activeCompanyId,
     );
     const buyerName = request.buyerCompany?.name ?? 'Un cliente';
+    const sender = await this.prisma.user.findUnique({
+      where: { id: user.userId },
+      select: { firstName: true, lastName: true },
+    });
+    const reference = request.id.slice(-6).toUpperCase();
 
-    // Cada empresa la recibe ya asignada a quien atiende a este cliente.
-    await Promise.all(
-      targets.map(async ({ supplier, seller }) => {
-        await this.prisma.requestAssignment.upsert({
-          where: {
-            requestId_supplierCompanyId: {
-              requestId: request.id,
-              supplierCompanyId: supplier.id,
-            },
-          },
-          create: {
+    // Cada empresa lo recibe directo en el vendedor que atiende a este
+    // cliente (sin pasar por el gerente), con el pedido en PDF por el chat.
+    const recipients: DispatchRecipient[] = [];
+    for (const { supplier, seller } of targets) {
+      await this.prisma.requestAssignment.upsert({
+        where: {
+          requestId_supplierCompanyId: {
             requestId: request.id,
             supplierCompanyId: supplier.id,
-            sellerUserId: seller?.userId ?? null,
-            status: seller
-              ? OpportunityStatus.ASSIGNED
-              : OpportunityStatus.UNASSIGNED,
-            assignedAt: seller ? new Date() : null,
           },
-          update: {
-            sellerUserId: seller?.userId ?? null,
-            status: seller
-              ? OpportunityStatus.ASSIGNED
-              : OpportunityStatus.UNASSIGNED,
-            assignedAt: seller ? new Date() : null,
-          },
-        });
-        if (seller && seller.userId !== user.userId) {
-          await this.notifications
-            .createForCompany({
-              companyId: supplier.id,
-              userIds: [seller.userId],
-              type: NotificationType.REQUEST_ASSIGNED,
-              title:
-                mode === 'seller'
-                  ? `${buyerName} te mandó un pedido`
-                  : `${buyerName} te pidió una cotización`,
-              detail: `${request.title} — ${lines.length} ${lines.length === 1 ? 'renglón' : 'renglones'}`,
-              href: `/dashboard/proveedor/solicitudes/${request.id}`,
-              metadata: {
-                requestId: request.id,
-                supplierCompanyId: supplier.id,
-              },
-            })
-            .catch(() => undefined);
-        }
-      }),
-    );
+        },
+        create: {
+          requestId: request.id,
+          supplierCompanyId: supplier.id,
+          sellerUserId: seller?.userId ?? null,
+          status: seller
+            ? OpportunityStatus.ASSIGNED
+            : OpportunityStatus.UNASSIGNED,
+          assignedAt: seller ? new Date() : null,
+        },
+        update: {
+          sellerUserId: seller?.userId ?? null,
+          status: seller
+            ? OpportunityStatus.ASSIGNED
+            : OpportunityStatus.UNASSIGNED,
+          assignedAt: seller ? new Date() : null,
+        },
+      });
 
-    const recipients: DispatchRecipient[] = targets.map(
-      ({ supplier, seller }) => ({
+      const conversationId = await this.sendOrderMessage({
+        user,
+        requestId: request.id,
+        title: request.title,
+        buyerCompanyId,
+        buyerName,
+        contactName: sender ? fullName(sender) : buyerName,
+        supplier,
+        seller,
+        lines,
+        mode,
+        location: location?.label ?? null,
+        reference,
+      });
+
+      if (seller && seller.userId !== user.userId) {
+        await this.notifications
+          .createForCompany({
+            companyId: supplier.id,
+            userIds: [seller.userId],
+            type: NotificationType.REQUEST_ASSIGNED,
+            title:
+              mode === 'seller'
+                ? `${buyerName} te mandó un pedido`
+                : `${buyerName} te pidió una cotización`,
+            detail: `${request.title} — ${lines.length} ${lines.length === 1 ? 'renglón' : 'renglones'}`,
+            href: conversationId
+              ? `/dashboard/proveedor/mensajes?c=${conversationId}`
+              : `/dashboard/proveedor/solicitudes/${request.id}`,
+            metadata: {
+              requestId: request.id,
+              supplierCompanyId: supplier.id,
+              ...(conversationId ? { conversationId } : {}),
+            },
+          })
+          .catch(() => undefined);
+      }
+
+      recipients.push({
         supplierCompanyId: supplier.id,
         supplierName: supplier.name,
         sellerName: seller?.name ?? null,
-      }),
-    );
+        conversationId,
+      });
+    }
+
     return { requestId: request.id, title: request.title, mode, recipients };
+  }
+
+  /**
+   * Abre el chat de la solicitud con esa empresa y deja el mensaje del
+   * comprador con el pedido en PDF. Si falla, la solicitud igual quedó creada
+   * y asignada: el vendedor la ve en su bandeja.
+   */
+  private async sendOrderMessage(params: {
+    user: AuthUser;
+    requestId: string;
+    title: string;
+    buyerCompanyId: string;
+    buyerName: string;
+    contactName: string;
+    supplier: { id: string; name: string };
+    seller: SellerOption | null;
+    lines: OrderLine[];
+    mode: 'seller' | 'quotes';
+    location: string | null;
+    reference: string;
+  }): Promise<string | null> {
+    try {
+      const existing = await this.prisma.conversation.findFirst({
+        where: {
+          requestId: params.requestId,
+          supplierCompanyId: params.supplier.id,
+          contextType: ConversationContextType.REQUEST,
+        },
+        select: { id: true },
+      });
+      const conversation =
+        existing ??
+        (await this.prisma.conversation.create({
+          data: {
+            contextType: ConversationContextType.REQUEST,
+            contextTitle: params.title,
+            requestId: params.requestId,
+            buyerCompanyId: params.buyerCompanyId,
+            supplierCompanyId: params.supplier.id,
+          },
+          select: { id: true },
+        }));
+
+      const pdf = await buildOrderPdf({
+        mode: params.mode,
+        reference: params.reference,
+        date: new Date(),
+        buyerName: params.buyerName,
+        buyerLocation: params.location,
+        contactName: params.contactName,
+        supplierName: params.supplier.name,
+        sellerName: params.seller?.name ?? null,
+        lines: params.lines,
+      });
+
+      await this.conversations.sendMessage(
+        params.user,
+        conversation.id,
+        {
+          body: orderChatMessage(
+            params.lines,
+            params.mode,
+            params.seller?.name ?? null,
+            params.location,
+          ),
+          attachmentName: orderPdfFileName(params.mode, params.reference),
+          attachmentMimeType: 'application/pdf',
+          attachmentSize: pdf.length,
+          attachmentBase64: pdf.toString('base64'),
+        },
+        // Al vendedor ya le llega el aviso del pedido; no se duplica.
+        { notify: false },
+      );
+      return conversation.id;
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo dejar el pedido ${params.requestId} en el chat con ${params.supplier.id}: ${(error as Error).message}`,
+      );
+      return null;
+    }
   }
 }
