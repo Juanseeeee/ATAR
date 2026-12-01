@@ -21,9 +21,10 @@
   "engines": {
     "node": ">=20.15.0"
   },
-  "_comment_overrides": "expo-mobile esta en SDK 54 (RN 0.81.5). async-storage y el dom-webview transitivo (expo lo declara con '*') arrastran RN 0.85, que gana la resolucion hoisteada y rompe el bundle mezclando versiones. Se fuerza una unica version de RN.",
+  "_comment_overrides": "expo-mobile esta en SDK 54 (RN 0.81.5). async-storage y el dom-webview transitivo (expo lo declara con '*') arrastran RN 0.85, que gana la resolucion hoisteada y rompe el bundle mezclando versiones. Se fuerza una unica version de RN. zod: el helper de salidas estructuradas del SDK de Anthropic (apps/api) usa los tipos de zod; si quedan dos copias (raiz y apps/api) el nest build falla por tipos incompatibles.",
   "overrides": {
-    "react-native": "0.81.5"
+    "react-native": "0.81.5",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

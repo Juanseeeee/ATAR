@@ -3,11 +3,13 @@ import { ConfigModule } from '@nestjs/config';
 import { AdminModule } from './admin/admin.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AssistantModule } from './assistant/assistant.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CompaniesModule } from './companies/companies.module';
 import { ConversationsModule } from './conversations/conversations.module';
+import { LocationsModule } from './locations/locations.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QuotesModule } from './quotes/quotes.module';
@@ -19,16 +21,19 @@ import { UsersModule } from './users/users.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: ['.env', '.env.local'],
+      // El primero que define una variable gana: apps/api/.env, después el .env de la raíz del monorepo.
+      envFilePath: ['.env', '.env.local', '../../.env'],
     }),
     PrismaModule,
     UsersModule,
     AuthModule,
     AdminModule,
+    AssistantModule,
     BillingModule,
     CatalogModule,
     CompaniesModule,
     ConversationsModule,
+    LocationsModule,
     NotificationsModule,
     RepresentationModule,
     RequestsModule,

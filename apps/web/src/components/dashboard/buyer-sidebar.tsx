@@ -98,22 +98,15 @@ type NavGroup = { title?: string; items: NavItem[] };
  */
 export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }: { notificationCount?: number; messageCount?: number }) {
   const pathname = usePathname() ?? '';
+  // Producto reducido a "compradores + vendedores": Panel, Cotizaciones,
+  // Pedidos y Favoritos se ocultan del menú (las rutas siguen existiendo).
   const groups: NavGroup[] = [
     {
       items: [
-        { label: 'Inicio', href: '/dashboard/comprador', icon: 'home', exact: true, tour: 'nav-inicio' },
-        { label: 'Panel', href: '/dashboard/comprador/panel', icon: 'panel', tour: 'nav-panel' },
-        { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users', tour: 'nav-proveedores' },
-      ],
-    },
-    {
-      title: 'Mis compras',
-      items: [
-        { label: 'Solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file', tour: 'nav-solicitudes' },
-        { label: 'Cotizaciones', href: '/dashboard/comprador/cotizaciones', icon: 'tag', tour: 'nav-cotizaciones' },
-        { label: 'Pedidos', href: '/dashboard/comprador/pedidos', icon: 'box', tour: 'nav-pedidos' },
+        { label: 'Asistente', href: '/dashboard/comprador', icon: 'home', exact: true, tour: 'nav-inicio' },
         { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', tour: 'nav-mensajes', badge: messageCount },
-        { label: 'Favoritos', href: '/dashboard/comprador/favoritos', icon: 'heart', tour: 'nav-favoritos' },
+        { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users', tour: 'nav-proveedores' },
+        { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file', tour: 'nav-solicitudes' },
       ],
     },
     {

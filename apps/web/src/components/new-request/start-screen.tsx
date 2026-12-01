@@ -10,7 +10,7 @@ import { requestImageFor } from '@/lib/quote-compare';
 
 const BASE = '/dashboard/comprador/solicitudes/nueva';
 
-type IconName = 'grid' | 'spark' | 'sheet' | 'ruler' | 'repeat' | 'arrow' | 'draft';
+type IconName = 'grid' | 'mic' | 'spark' | 'sheet' | 'ruler' | 'repeat' | 'arrow' | 'draft';
 
 export function StartIcon({ name, className = 'h-6 w-6' }: { name: IconName; className?: string }) {
   const paths: Record<IconName, ReactNode> = {
@@ -20,6 +20,12 @@ export function StartIcon({ name, className = 'h-6 w-6' }: { name: IconName; cla
         <rect height="7" rx="1.5" width="7" x="14" y="3" />
         <rect height="7" rx="1.5" width="7" x="3" y="14" />
         <rect height="7" rx="1.5" width="7" x="14" y="14" />
+      </>
+    ),
+    mic: (
+      <>
+        <rect height="12" rx="3" width="6" x="9" y="2" />
+        <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
       </>
     ),
     spark: (
@@ -73,6 +79,14 @@ const OPTIONS: Array<{ mode: StartMode; icon: IconName; title: string; text: str
     text: 'Bolsones, bolsas, telas, hilos y más. Elegís el rubro y cargás la cantidad.',
     tone: 'bg-[#eef3ff] text-[#1238d6]',
     badge: 'Más usado',
+  },
+  {
+    mode: 'voz',
+    icon: 'mic',
+    title: 'Con tu voz o una foto',
+    text: 'Dictá tu pedido o sacale una foto a tu lista o factura. ATARIA lo arma y te pregunta lo que falte.',
+    tone: 'bg-rose-50 text-rose-600',
+    badge: 'Nuevo',
   },
   {
     mode: 'ataria',
@@ -176,7 +190,7 @@ export default function NewRequestStart() {
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-tour="request-start-options">
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5" data-tour="request-start-options">
         {OPTIONS.map((option) => (
           <Link
             key={option.mode}

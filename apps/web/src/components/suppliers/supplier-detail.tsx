@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ConversationPanel from '@/components/chat/conversation-panel';
+import RateSupplierCard from './rate-supplier-card';
 import SupplierDetailDesktop from './supplier-detail-desktop';
 import SupplierDetailMobile, { Icon, type IconName } from './supplier-detail-mobile';
 import { supplierLogoUrl } from '@/lib/supplier-logos';
@@ -377,6 +378,11 @@ export default function SupplierDetail({
     </div>
   );
 
+  // Calificación: solo para el comprador dentro de la app (la ficha pública no
+  // tiene sesión y el proveedor no se califica a sí mismo).
+  const ratingCard =
+    variant === 'app' ? <RateSupplierCard supplierCompanyId={supplier.id} supplierName={supplier.name} /> : null;
+
   return (
     <>
       <SupplierDetailMobile
@@ -387,6 +393,7 @@ export default function SupplierDetail({
         products={products}
         quoteForm={quoteForm}
         quoteOpen={quoteOpen}
+        ratingCard={ratingCard}
         supplier={supplier}
         variant={variant}
       />
@@ -412,6 +419,7 @@ export default function SupplierDetail({
         products={products}
         quoteForm={quoteForm}
         quoteOpen={quoteOpen}
+        ratingCard={ratingCard}
         supplier={supplier}
         variant={variant}
       />

@@ -623,6 +623,259 @@ export type CreateProductConversationPayload = {
   supplierCompanyName: string;
 };
 
+// ---------- Asistente de pedidos (voz y foto) ----------
+
+export type AssistantStatusRecord = {
+  /** Claude configurado: se puede armar el pedido. */
+  assistant: boolean;
+  /** ElevenLabs Scribe: se puede dictar. */
+  transcription: boolean;
+  /** ElevenLabs TTS: el asistente puede hablar. */
+  voice: boolean;
+};
+
+export type AssistantItemRecord = {
+  name: string;
+  category: string;
+  quantity: number | null;
+  unit: string;
+  specs: Record<string, string>;
+  details: string;
+};
+
+export type AssistantDeliveryRecord = {
+  city: string | null;
+  address: string | null;
+  when: 'asap' | '15' | '30' | 'date' | null;
+  date: string | null;
+  notes: string | null;
+};
+
+export type AssistantSupplierMatch = {
+  id: string;
+  name: string;
+  city: string | null;
+  logoUrl: string | null;
+  sellers: string[];
+};
+
+export type AssistantTurnPayload = {
+  messages: Array<{ role: 'user' | 'assistant'; text: string }>;
+  image?: { data: string; mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' };
+  state?: { items: AssistantItemRecord[]; delivery: AssistantDeliveryRecord };
+};
+
+export type AssistantTurnRecord = {
+  intent: 'build_request' | 'contact_supplier' | 'other';
+  reply: string;
+  readyToConfirm: boolean;
+  imageUnreadable: boolean;
+  items: AssistantItemRecord[];
+  delivery: AssistantDeliveryRecord;
+  supplierQuery: string | null;
+  supplierMatches: AssistantSupplierMatch[] | null;
+};
+
+// ---------- Asesor de compra (pantalla principal del comprador) ----------
+
+export type AdvisorRanking = 'nearest' | 'cheapest' | 'top_rated';
+
+/** Un renglón del pedido que arma ATARIA. */
+export type AdvisorLineRecord = {
+  product: string;
+  /** Familia de la ficha ("Tela tubular") o "". */
+  family: string;
+  /** Rubro del catálogo con el que se buscan proveedores, o "". */
+  category: string;
+  quantity: number | null;
+  unit: string;
+  specs: Record<string, string>;
+  notes: string;
+};
+
+export type AdvisorSheetField = { label: string; required: boolean; hint?: string; options?: string[] };
+
+/** El renglón como lo devuelve el servidor: con su ficha y los datos que faltan. */
+export type AdvisorLineView = AdvisorLineRecord & { missing: string[]; fields: AdvisorSheetField[] };
+
+export type AdvisorLocationRecord = { localityId: string; label: string };
+
+export type AdvisorOptionsRecord = {
+  total: number;
+  nearest: { count: number; needsLocation: boolean };
+  cheapest: { count: number };
+  top_rated: { count: number };
+};
+
+export type AdvisorSupplierRecord = {
+  id: string;
+  name: string;
+  slug: string;
+  city: string | null;
+  province: string | null;
+  logoUrl: string | null;
+  isVerified: boolean;
+  leadTimeDays: number | null;
+  distanceKm: number | null;
+  referencePrice: {
+    category: string;
+    productName: string;
+    unitPrice: number;
+    currency: string;
+    unit: string;
+    minQuantity: number | null;
+  } | null;
+  rating: { average: number; count: number } | null;
+  sellers: string[];
+  /** Cuántos renglones del pedido trabaja. */
+  coverage: { covered: number; total: number };
+};
+
+export type AdvisorContactRecord = {
+  supplierId: string;
+  supplierName: string;
+  sellers: string[];
+  message: string;
+};
+
+export type AdvisorState = {
+  lines: AdvisorLineView[];
+  location: AdvisorLocationRecord | null;
+  lastRanking: AdvisorRanking | null;
+  shownSuppliers: Array<{ id: string; name: string }>;
+};
+
+export type AdvisorTurnPayload = {
+  messages: Array<{ role: 'user' | 'assistant'; text: string }>;
+  image?: AssistantTurnPayload['image'];
+  /** PDF (pedido anterior, presupuesto, ficha técnica) en base64. */
+  document?: { data: string; mediaType: 'application/pdf'; name?: string };
+  state: AdvisorState;
+};
+
+export type AdvisorRankRecord = {
+  ranking: AdvisorRanking;
+  reply: string;
+  options: AdvisorOptionsRecord;
+  suppliers: AdvisorSupplierRecord[];
+  needsLocation: boolean;
+  noSuppliers: boolean;
+  message: string;
+  location: AdvisorLocationRecord | null;
+};
+
+export type AdvisorTurnRecord = {
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'contact_supplier' | 'set_location' | 'other';
+  reply: string;
+  lines: AdvisorLineView[];
+  /** Todos los renglones tienen los datos que el vendedor necesita. */
+  ready: boolean;
+  location: AdvisorLocationRecord | null;
+  attachmentUnreadable: boolean;
+  ranking: AdvisorRanking | null;
+  options: AdvisorOptionsRecord | null;
+  suppliers: AdvisorSupplierRecord[] | null;
+  needsLocation: boolean;
+  noSuppliers: boolean;
+  /** Ficha completa: ofrecer "Enviar a mi vendedor" y "Pedir cotizaciones". */
+  offerExits: boolean;
+  /** "Mandáselo a mi vendedor": vendedores para elegir (null si no lo pidió). */
+  sellerChoices: AdvisorBuyerSellerRecord[] | null;
+  /** Mensaje propuesto para el vendedor (cuando se mostraron proveedores). */
+  message?: string;
+  contact: AdvisorContactRecord | null;
+  supplierMatches: Array<{ id: string; name: string; city: string | null; sellers: string[] }> | null;
+};
+
+/** Vendedor de una empresa con el que el comprador ya trabajó. */
+export type AdvisorBuyerSellerRecord = {
+  sellerUserId: string;
+  sellerName: string;
+  supplierCompanyId: string;
+  supplierName: string;
+  city: string | null;
+  lastContactAt: string;
+};
+
+export type AdvisorOptionsResultRecord = {
+  options: AdvisorOptionsRecord;
+  location: AdvisorLocationRecord | null;
+  noSuppliers: boolean;
+  reply: string;
+};
+
+/** El pedido ya salió: a quién le llegó y la solicitud para seguirlo. */
+export type AdvisorDispatchRecord = {
+  requestId: string;
+  title: string;
+  mode: 'seller' | 'quotes';
+  recipients: Array<{ supplierCompanyId: string; supplierName: string; sellerName: string | null }>;
+};
+
+export type AdvisorDispatchPayload = {
+  lines: AdvisorLineRecord[];
+  localityId?: string;
+  buyerSaid?: string;
+};
+
+// ---------- Ubicacion, precios de referencia y calificaciones ----------
+
+export type LocalityRecord = {
+  id: string;
+  name: string;
+  department: string;
+  province: string;
+  latitude: number;
+  longitude: number;
+};
+
+export type CompanyLocationRecord = {
+  id: string;
+  city: string | null;
+  province: string | null;
+  localityId: string | null;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+export type ReferencePriceRecord = {
+  id: string;
+  companyId: string;
+  category: string;
+  productName: string;
+  unitPrice: number;
+  currency: 'ARS' | 'USD';
+  unit: string;
+  minQuantity: number | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ReferencePricePayload = {
+  category: string;
+  productName: string;
+  unitPrice: number;
+  currency?: 'ARS' | 'USD';
+  unit?: string;
+  minQuantity?: number | null;
+  notes?: string | null;
+};
+
+export type SupplierRatingForBuyerRecord = {
+  average: number | null;
+  count: number;
+  mine: { score: number; comment: string | null; updatedAt: string } | null;
+  canRate: boolean;
+};
+
+export type ReceivedRatingsRecord = {
+  average: number | null;
+  count: number;
+  distribution: Array<{ score: number; count: number }>;
+  ratings: Array<{ id: string; score: number; comment: string | null; authorName: string; updatedAt: string }>;
+};
+
 export type ListConversationsParams = {
   contextType?: ConversationContextType;
   search?: string;
@@ -1465,6 +1718,109 @@ export const atarApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }, token);
+  },
+  /** El comprador abre (o retoma) una consulta general con una empresa proveedora. */
+  getOrCreateSupplierInquiry(companyId: string, token: string) {
+    return request<ConversationRecord>('/conversations/supplier', {
+      method: 'POST',
+      body: JSON.stringify({ companyId }),
+    }, token);
+  },
+  getAssistantStatus(token: string) {
+    return request<AssistantStatusRecord>('/assistant/status', undefined, token);
+  },
+  assistantTurn(payload: AssistantTurnPayload, token: string) {
+    return request<AssistantTurnRecord>('/assistant/turn', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  assistantTranscribe(payload: { audioBase64: string; mimeType: string }, token: string) {
+    return request<{ text: string }>('/assistant/transcribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  assistantSpeak(text: string, token: string) {
+    return request<{ audioBase64: string; mimeType: string }>('/assistant/speak', {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }, token);
+  },
+  advisorTurn(payload: AdvisorTurnPayload, token: string) {
+    return request<AdvisorTurnRecord>('/assistant/advisor/turn', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  advisorRank(payload: { lines: AdvisorLineRecord[]; ranking: AdvisorRanking; localityId?: string }, token: string) {
+    return request<AdvisorRankRecord>('/assistant/advisor/rank', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  advisorOptions(payload: { lines: AdvisorLineRecord[]; localityId?: string }, token: string) {
+    return request<AdvisorOptionsResultRecord>('/assistant/advisor/options', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  advisorMySellers(token: string) {
+    return request<AdvisorBuyerSellerRecord[]>('/assistant/advisor/my-sellers', undefined, token);
+  },
+  advisorSendToSeller(payload: AdvisorDispatchPayload & { supplierCompanyId: string; sellerUserId?: string }, token: string) {
+    return request<AdvisorDispatchRecord>('/assistant/advisor/send-to-seller', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  advisorRequestQuotes(payload: AdvisorDispatchPayload & { supplierCompanyIds: string[] }, token: string) {
+    return request<AdvisorDispatchRecord>('/assistant/advisor/request-quotes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  searchLocalities(query: string) {
+    return request<LocalityRecord[]>(`/locations/search${buildQuery({ q: query })}`);
+  },
+  getCompanyLocation(side: 'buyer' | 'supplier', token: string) {
+    return request<CompanyLocationRecord>(`/companies/location?side=${side}`, undefined, token);
+  },
+  setCompanyLocation(side: 'buyer' | 'supplier', localityId: string, token: string) {
+    return request<CompanyLocationRecord>(`/companies/location?side=${side}`, {
+      method: 'PUT',
+      body: JSON.stringify({ localityId }),
+    }, token);
+  },
+  listReferencePrices(token: string) {
+    return request<ReferencePriceRecord[]>('/companies/reference-prices', undefined, token);
+  },
+  createReferencePrice(payload: ReferencePricePayload, token: string) {
+    return request<ReferencePriceRecord>('/companies/reference-prices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  updateReferencePrice(id: string, payload: ReferencePricePayload, token: string) {
+    return request<ReferencePriceRecord>(`/companies/reference-prices/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  deleteReferencePrice(id: string, token: string) {
+    return request<{ ok: true }>(`/companies/reference-prices/${id}`, { method: 'DELETE' }, token);
+  },
+  getSupplierRating(supplierCompanyId: string, token: string) {
+    return request<SupplierRatingForBuyerRecord>(`/companies/${supplierCompanyId}/rating`, undefined, token);
+  },
+  rateSupplier(supplierCompanyId: string, payload: { score: number; comment?: string | null }, token: string) {
+    return request<SupplierRatingForBuyerRecord>(`/companies/${supplierCompanyId}/rating`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  getReceivedRatings(token: string) {
+    return request<ReceivedRatingsRecord>('/companies/ratings', undefined, token);
   },
   getOrCreateQuoteConversation(quoteId: string, token: string) {
     return request<ConversationRecord>(`/conversations/quote/${quoteId}`, {

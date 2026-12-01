@@ -34,6 +34,7 @@ export default function SupplierDetailDesktop({
   quoteOpen,
   quoteForm,
   onToggleQuote,
+  ratingCard,
   onContact,
 }: {
   supplier: SupplierDirectoryRecord;
@@ -44,6 +45,8 @@ export default function SupplierDetailDesktop({
   quoteOpen: boolean;
   quoteForm: ReactNode;
   onToggleQuote: () => void;
+  /** Calificación del proveedor (solo comprador logueado). */
+  ratingCard?: ReactNode;
   onContact: () => void;
 }) {
   const isPreview = variant === 'preview';
@@ -284,6 +287,7 @@ export default function SupplierDetailDesktop({
                 </div>
               </div>
             ) : null}
+            {ratingCard ? <div className="max-w-[480px]">{ratingCard}</div> : null}
           </section>
 
           {/* -------------------------------------------------------- productos */}

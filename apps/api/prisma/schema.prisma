@@ -206,6 +206,12 @@ model Company {
   type            CompanyType
   country         String          @default("AR")
   city            String?
+  /** Ubicacion elegida de la lista oficial de localidades (Georef). Sirve
+      para ordenar proveedores por cercania. */
+  province        String?
+  localityId      String?
+  latitude        Float?
+  longitude       Float?
   memberships     Membership[]
   supplierProfile SupplierProfile?
   requests        Request[]       @relation("BuyerRequests")
@@ -215,6 +221,8 @@ model Company {
   representationRequests RepresentationRequest[]
   billingCommissions BillingCommission[]
   billingSettlements BillingSettlement[]
+  referencePrices SupplierReferencePrice[]
+  ratingsReceived SupplierRating[] @relation("RatingsReceived")
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 }
@@ -907,4 +915,44 @@ model CustomerNote {
   createdAt         DateTime @default(now())
 
   @@index([supplierCompanyId, buyerCompanyId, createdAt])
+}
+
+// Precio "desde" que publica el vendedor por producto. Es una referencia para
+// que el asistente ordene por precio: no es una cotizacion ni obliga a nada.
+model SupplierReferencePrice {
+  id          String   @id @default(cuid())
+  companyId   String
+  /** Rubro del catalogo (RequestCatalogCategory.label). */
+  category    String
+  productName String
+  unitPrice   Float
+  currency    String   @default("ARS")
+  unit        String   @default("unidad")
+  /** Cantidad minima para la que vale el precio. */
+  minQuantity Int?
+  notes       String?
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([companyId])
+  @@index([category])
+}
+
+// Calificacion de 1 a 5 que un comprador deja a una proveedora con la que
+// hablo. Una por usuario y proveedora: si vuelve a calificar, se actualiza.
+model SupplierRating {
+  id                String   @id @default(cuid())
+  supplierCompanyId String
+  buyerCompanyId    String
+  userId            String
+  authorName        String
+  score             Int
+  comment           String?
+  supplierCompany   Company  @relation("RatingsReceived", fields: [supplierCompanyId], references: [id], onDelete: Cascade)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([supplierCompanyId, userId])
+  @@index([supplierCompanyId])
 }

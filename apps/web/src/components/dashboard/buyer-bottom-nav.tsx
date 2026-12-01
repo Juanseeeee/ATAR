@@ -95,16 +95,14 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
   );
 }
 
+// Panel, Cotizaciones, Pedidos y Favoritos quedan fuera del menú: el producto
+// es "compradores + vendedores" (las rutas siguen existiendo).
 const DRAWER_ITEMS: { label: string; href: string; icon: IconName }[] = [
-  { label: 'Inicio', href: '/dashboard/comprador', icon: 'home' },
-  { label: 'Panel administrativo', href: '/dashboard/comprador/panel', icon: 'panel' },
-  { label: 'Nueva cotización', href: '/dashboard/comprador/solicitudes/nueva', icon: 'plus' },
-  { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
-  { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file' },
-  { label: 'Cotizaciones', href: '/dashboard/comprador/cotizaciones', icon: 'tag' },
-  { label: 'Mis pedidos', href: '/dashboard/comprador/pedidos', icon: 'box' },
-  { label: 'Favoritos', href: '/dashboard/comprador/favoritos', icon: 'heart' },
+  { label: 'Asistente', href: '/dashboard/comprador', icon: 'home' },
   { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat' },
+  { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
+  { label: 'Nueva cotización', href: '/dashboard/comprador/solicitudes/nueva', icon: 'plus' },
+  { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file' },
   { label: 'Notificaciones', href: '/dashboard/comprador/notificaciones', icon: 'bell' },
   { label: 'Configuración', href: '/dashboard/comprador/configuracion', icon: 'gear' },
 ];
@@ -133,9 +131,9 @@ export default function BuyerBottomNav({ notificationCount = 0, messageCount = 0
   }, [open]);
 
   const tabs: { label: string; href: string; icon: IconName; badge?: number }[] = [
-    { label: 'Inicio', href: '/dashboard/comprador', icon: 'home' },
-    { label: 'Panel', href: '/dashboard/comprador/panel', icon: 'panel' },
+    { label: 'Asistente', href: '/dashboard/comprador', icon: 'home' },
     { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', badge: messageCount },
+    { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
     { label: 'Notificaciones', href: '/dashboard/comprador/notificaciones', icon: 'bell', badge: notificationCount },
   ];
 

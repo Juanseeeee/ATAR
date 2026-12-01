@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth/auth-provider';
 import { useWorkspace } from '@/components/auth/workspace-provider';
 import CompanyLogo from '@/components/dashboard/company-logo';
-import { getPrimaryCompanyName, getUserFullName, isSellerAccount } from '@/lib/session';
+import { getPrimaryCompanyName, getUserFullName } from '@/lib/session';
 import WorkspaceSwitcher from '@/components/dashboard/workspace-switcher';
 
 type IconName =
@@ -26,7 +26,8 @@ type IconName =
   | 'menu'
   | 'close'
   | 'chev-right'
-  | 'logout';
+  | 'logout'
+  | 'pin';
 
 function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: string }) {
   const p = {
@@ -101,6 +102,12 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
     menu: <path d="M4 6h16M4 12h16M4 18h16" {...p} />,
     close: <path d="M18 6L6 18M6 6l12 12" {...p} />,
     'chev-right': <path d="M9 18l6-6-6-6" {...p} />,
+    pin: (
+      <>
+        <path d="M12 21s-7-6.2-7-11.5A7 7 0 0112 2.5a7 7 0 017 7C19 14.8 12 21 12 21z" {...p} />
+        <circle cx="12" cy="9.5" r="2.5" {...p} />
+      </>
+    ),
     logout: (
       <>
         <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" {...p} />
@@ -115,37 +122,34 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
   );
 }
 
-const DRAWER_ITEMS: { label: string; href: string; icon: IconName }[] = [
+// Producto "un vendedor + sus clientes": Pedidos, Catálogo, Producción,
+// Estadísticas, Facturación y Mis empresas quedan fuera del menú (las rutas
+// siguen existiendo). Configuración es administración: solo la ve un manager.
+const DRAWER_ITEMS: { label: string; href: string; icon: IconName; managerOnly?: boolean }[] = [
   { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
   { label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
   { label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
-  { label: 'Pedidos', href: '/dashboard/proveedor/pedidos', icon: 'box' },
-  { label: 'Catálogo', href: '/dashboard/proveedor/catalogo', icon: 'grid' },
-  { label: 'Producción', href: '/dashboard/proveedor/produccion', icon: 'factory' },
   { label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
-  { label: 'Reseñas', href: '/dashboard/proveedor/resenas', icon: 'star' },
-  { label: 'Estadísticas', href: '/dashboard/proveedor/reportes', icon: 'chart' },
   { label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
+  { label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
+  { label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
   { label: 'Notificaciones', href: '/dashboard/proveedor/notificaciones', icon: 'bell' },
-  { label: 'Empresa', href: '/dashboard/proveedor/configuracion', icon: 'gear' },
+  { label: 'Configuración', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
 ];
 
 export default function SupplierBottomNav() {
   const pathname = usePathname();
   const router = useRouter();
   const { signOut, session } = useAuth();
-  const [open, setOpen] = useState(false);
+  // El menú queda "abierto en" la ruta donde se abrió: al navegar se cierra
+  // solo, sin un efecto que resetee el estado.
+  const [openAt, setOpenAt] = useState<string | null>(null);
+  const open = openAt !== null && openAt === pathname;
+  const setOpen = (value: boolean) => setOpenAt(value ? (pathname ?? '') : null);
   // En mobile no hay header: la cuenta y el cambio de empresa viven en este menú.
-  const { activeWorkspace, workspaces, hasMultipleWorkspaces, selectWorkspace } = useWorkspace();
+  const { activeWorkspace, workspaces, hasMultipleWorkspaces, selectWorkspace, isManager } = useWorkspace();
   const userName = session ? getUserFullName(session.user) : 'Mi cuenta';
   const companyName = activeWorkspace?.company.name ?? (session ? getPrimaryCompanyName(session.user) : 'Mi empresa');
-  const showMyCompanies = session ? isSellerAccount(session.user) : false;
-  // La facturación es administración de la empresa: no la ve una cuenta de vendedor.
-  const showBilling = session ? !isSellerAccount(session.user) : false;
-
-  useEffect(() => {
-    setOpen(false);
-  }, [pathname]);
 
   useEffect(() => {
     if (!open) {
@@ -153,7 +157,7 @@ export default function SupplierBottomNav() {
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') {
-        setOpen(false);
+        setOpenAt(null);
       }
     }
     document.addEventListener('keydown', onKey);
@@ -166,7 +170,7 @@ export default function SupplierBottomNav() {
   const tabs: { label: string; href: string; icon: IconName }[] = [
     { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
     { label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
-    { label: 'Pedidos', href: '/dashboard/proveedor/pedidos', icon: 'box' },
+    { label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
   ];
 
   function handleLogout() {
@@ -303,15 +307,7 @@ export default function SupplierBottomNav() {
             </div>
 
             <div className="p-2">
-              {[
-                ...DRAWER_ITEMS,
-                ...(showBilling
-                  ? [{ label: 'Facturación', href: '/dashboard/proveedor/facturacion', icon: 'wallet' as IconName }]
-                  : []),
-                ...(showMyCompanies
-                  ? [{ label: 'Mis empresas', href: '/dashboard/proveedor/empresas', icon: 'users' as IconName }]
-                  : []),
-              ].map((item) => {
+              {DRAWER_ITEMS.filter((item) => !item.managerOnly || isManager).map((item) => {
                 const active = isActive(item.href);
                 return (
                   <Link

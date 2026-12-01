@@ -67,8 +67,9 @@ export default function BuyerDashboardLayout({ children }: { children: React.Rea
         </div>
         {showBottomNav ? <BuyerBottomNav messageCount={messageCount} notificationCount={notificationCount} /> : null}
         {/* En Configuración taparía los interruptores de preferencias. */}
-        {!isBuyerWizard && !isBuyerMessages && !pathname?.startsWith('/dashboard/comprador/configuracion') ? <BuyerNewRequestCta /> : null}
-        {!isBuyerWizard ? <AssistantFab /> : null}
+        {!isBuyerWizard && !isBuyerMessages && !isBuyerHome && !pathname?.startsWith('/dashboard/comprador/configuracion') ? <BuyerNewRequestCta /> : null}
+        {/* En el inicio el asistente ya es la pantalla entera. */}
+        {!isBuyerWizard && !isBuyerHome ? <AssistantFab /> : null}
       </div>
       </TourProvider>
     </AuthGuard>

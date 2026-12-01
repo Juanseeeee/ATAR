@@ -5,6 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import ConversationListItem from '@/components/chat/conversation-list-item';
 import ConversationPanel from '@/components/chat/conversation-panel';
 import SupplierMiniCard from '@/components/chat/supplier-mini-card';
+import RateSupplierCard from '@/components/suppliers/rate-supplier-card';
 import { atarApi, type ConversationRecord, type SupplierDirectoryRecord } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
 import { useBuyerDashboardData } from '@/lib/dashboard-hooks';
@@ -37,6 +38,9 @@ function BuyerMessagesContent({ initialConversationId }: { initialConversationId
   // En mobile el chat funciona como Instagram: se ve la lista y, al tocar una
   // conversación, se abre a pantalla completa. En desktop conviven los 2 paneles.
   const [mobileChatOpen, setMobileChatOpen] = useState(Boolean(initialConversationId));
+  // Ventana para calificar al proveedor del chat abierto (debajo de xl, donde
+  // no está la ficha del costado). Guarda la conversación para la que se abrió.
+  const [ratingConversationId, setRatingConversationId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!session?.accessToken) {
@@ -205,6 +209,20 @@ function BuyerMessagesContent({ initialConversationId }: { initialConversationId
                   session={session}
                   title={activeConversation?.contextTitle ?? 'Conversación'}
                   onBack={() => setMobileChatOpen(false)}
+                  headerAction={
+                    activeConversation ? (
+                      <button
+                        className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-100 xl:hidden"
+                        onClick={() => setRatingConversationId(activeConversation.id)}
+                        type="button"
+                      >
+                        <svg aria-hidden="true" className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
+                          <path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" />
+                        </svg>
+                        Calificar
+                      </button>
+                    ) : null
+                  }
                 />
               </div>
             </>
@@ -226,11 +244,43 @@ function BuyerMessagesContent({ initialConversationId }: { initialConversationId
               }
               fallbackLogoUrl={activeConversation.supplierCompanyLogoUrl}
               fallbackName={activeConversation.supplierCompanyName}
+              supplierCompanyId={activeConversation.supplierCompanyId}
               supplier={suppliers.find((item) => item.id === activeConversation.supplierCompanyId) ?? null}
             />
           ) : null}
         </div>
       </div>
+
+      {activeConversation && ratingConversationId === activeConversation.id ? (
+        <div aria-label={`Calificar a ${activeConversation.supplierCompanyName}`} aria-modal="true" className="fixed inset-0 z-50 flex items-end justify-center sm:items-center xl:hidden" role="dialog">
+          <button
+            aria-label="Cerrar"
+            className="absolute inset-0 bg-slate-950/50"
+            onClick={() => setRatingConversationId(null)}
+            type="button"
+          />
+          <div className="relative w-full max-w-md rounded-t-3xl bg-white p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(2,6,23,0.28)] sm:rounded-3xl">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <p className="truncate text-base font-bold text-slate-950">{activeConversation.supplierCompanyName}</p>
+              <button
+                aria-label="Cerrar"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-300 text-slate-500"
+                onClick={() => setRatingConversationId(null)}
+                type="button"
+              >
+                <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+                  <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+                </svg>
+              </button>
+            </div>
+            <RateSupplierCard
+              compact
+              supplierCompanyId={activeConversation.supplierCompanyId}
+              supplierName={activeConversation.supplierCompanyName}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

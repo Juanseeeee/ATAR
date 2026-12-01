@@ -5,6 +5,7 @@ import CompanyLogo from '@/components/dashboard/company-logo';
 import { useRegion } from '@/components/region/region-provider';
 import { SUPPLIER_ROLE_LABELS, type SupplierDirectoryRecord } from '@/lib/atar-api';
 import { getSupplierLocation } from '@/lib/provider-directory';
+import RateSupplierCard from '@/components/suppliers/rate-supplier-card';
 
 /**
  * Ficha chica del proveedor al costado del chat del cliente: quién es, qué
@@ -12,11 +13,14 @@ import { getSupplierLocation } from '@/lib/provider-directory';
  */
 export default function SupplierMiniCard({
   supplier,
+  supplierCompanyId,
   fallbackName,
   fallbackLogoUrl,
   context,
 }: {
   supplier: SupplierDirectoryRecord | null;
+  /** Empresa proveedora de la conversación: se usa para calificarla. */
+  supplierCompanyId?: string | null;
   fallbackName: string;
   fallbackLogoUrl: string | null;
   /** De qué trata la conversación (solicitud o cotización), con su enlace. */
@@ -72,6 +76,12 @@ export default function SupplierMiniCard({
           </Link>
         ) : null}
       </div>
+
+      {supplierCompanyId ? (
+        <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3.5">
+          <RateSupplierCard compact supplierCompanyId={supplierCompanyId} supplierName={name} />
+        </div>
+      ) : null}
 
       {context ? (
         <Link className="mt-3 block rounded-2xl border border-slate-200 bg-white p-3.5 transition hover:border-indigo-300" href={context.href}>

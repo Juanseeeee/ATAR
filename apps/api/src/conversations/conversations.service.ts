@@ -21,6 +21,9 @@ import { ListConversationsQueryDto } from './dto/list-conversations-query.dto';
 import { ListMessagesQueryDto } from './dto/list-messages-query.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 
+/** Titulo de la consulta general comprador -> proveedora (sin solicitud de por medio). */
+export const SUPPLIER_INQUIRY_TITLE = 'Consulta general';
+
 type ConversationWithRelations = Prisma.ConversationGetPayload<{
   include: {
     messages: true;
@@ -250,6 +253,55 @@ export class ConversationsService {
   }
 
   /**
+   * El comprador abre (o retoma) una consulta general con una empresa
+   * proveedora, sin solicitud ni producto de por medio (p. ej. "quiero hablar
+   * con un vendedor de X" por voz). La empresa tiene que tener al menos un
+   * proveedor o vendedor activo que pueda responder.
+   */
+  async getOrCreateSupplierInquiry(user: AuthUser, supplierCompanyId: string, activeCompanyId?: string) {
+    const buyerCompanyId = this.getCompanyIdForRole(user, MembershipRole.BUYER, activeCompanyId);
+    if (supplierCompanyId === buyerCompanyId) {
+      throw new BadRequestException('No podes abrir un chat con tu propia empresa.');
+    }
+
+    const supplier = await this.prisma.company.findFirst({
+      where: {
+        id: supplierCompanyId,
+        type: { in: [CompanyType.SUPPLIER, CompanyType.HYBRID] },
+        memberships: {
+          some: { role: { in: [MembershipRole.SUPPLIER, MembershipRole.SELLER] }, user: { status: 'ACTIVE' } },
+        },
+      },
+      select: { id: true },
+    });
+    if (!supplier) {
+      throw new NotFoundException('No se encontro una empresa proveedora con vendedores activos.');
+    }
+
+    const existing = await this.prisma.conversation.findFirst({
+      where: {
+        contextType: ConversationContextType.PRODUCT,
+        buyerCompanyId,
+        supplierCompanyId: supplier.id,
+        contextTitle: SUPPLIER_INQUIRY_TITLE,
+      },
+    });
+
+    const conversation =
+      existing ??
+      (await this.prisma.conversation.create({
+        data: {
+          contextType: ConversationContextType.PRODUCT,
+          contextTitle: SUPPLIER_INQUIRY_TITLE,
+          buyerCompanyId,
+          supplierCompanyId: supplier.id,
+        },
+      }));
+
+    return this.findOne(user, conversation.id, {});
+  }
+
+  /**
    * Directorio para chats directos: las demás empresas proveedoras (y
    * híbridas), con sus vendedores. El chat es entre empresas: lo ve todo el
    * equipo de cada una.
@@ -404,9 +456,15 @@ export class ConversationsService {
         : conversation.buyerCompanyId;
     // En un chat directo las dos empresas son proveedoras: se avisa al equipo
     // proveedor (y a sus vendedores) de la otra, en su bandeja de proveedor.
-    const recipientRoles = isDirect
-      ? [MembershipRole.SUPPLIER, MembershipRole.SELLER]
-      : [participant.role === MembershipRole.BUYER ? MembershipRole.SUPPLIER : MembershipRole.BUYER];
+    // En una consulta general el comprador pidio hablar con un vendedor: se
+    // avisa tambien a los vendedores de la proveedora, no solo a los duenios.
+    const isSupplierInquiry =
+      conversation.contextType === ConversationContextType.PRODUCT &&
+      conversation.contextTitle === SUPPLIER_INQUIRY_TITLE;
+    const recipientRoles =
+      isDirect || (isSupplierInquiry && participant.role === MembershipRole.BUYER)
+        ? [MembershipRole.SUPPLIER, MembershipRole.SELLER]
+        : [participant.role === MembershipRole.BUYER ? MembershipRole.SUPPLIER : MembershipRole.BUYER];
     const href =
       isDirect || participant.role === MembershipRole.BUYER
         ? `/dashboard/proveedor/mensajes?c=${id}`
