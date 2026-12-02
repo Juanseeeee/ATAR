@@ -1,0 +1,47 @@
+GUIONES DE VOZ — ATAR (ElevenLabs)
+Duración de cada video: 62 s. Pegar el texto de cada versión de corrido.
+Ajustes sugeridos: Stability ~45 %, Similarity ~75 %, Style ~20 %, velocidad 0,95.
+
+====================================================================
+VIDEO COMPRADORES (atar-compradores.mp4)
+====================================================================
+[0–10 s · Apertura]
+Tu producción no puede frenar. <break time="0.8s" /> Y tus insumos, tampoco. <break time="1.5s" />
+
+[10–21 s · El problema]
+Pero buscar proveedores lleva días. <break time="0.6s" /> Pedir precio, uno a uno, por mail y por teléfono. <break time="0.6s" /> Y al final, comparar todo en una planilla. <break time="1.2s" />
+
+[21–28 s · El giro]
+¿Y si pudieras cotizar con toda la industria... a la vez? <break time="1s" /> Esto es ATAR. <break time="1.5s" />
+
+[28–55 s · La plataforma]
+Buscá productos y proveedores, en un solo lugar. <break time="1s" />
+Conocé a cada proveedor antes de elegir. <break time="1s" />
+Enviá una sola solicitud, y recibí varias propuestas. <break time="1s" />
+Compará precio, plazo y condiciones, lado a lado. <break time="1s" />
+Y seguí tu pedido, de la orden a la entrega. <break time="1.5s" />
+
+[55–62 s · Cierre]
+ATAR. El punto de encuentro de la industria de la rafia. <break time="0.6s" /> Encontrá. Cotizá. Comprá.
+
+====================================================================
+VIDEO PROVEEDORES / VENDEDORES (atar-proveedores.mp4)
+====================================================================
+[0–10 s · Apertura]
+Fabricás para la industria. <break time="0.8s" /> Ahora, que la industria te encuentre. <break time="1.5s" />
+
+[10–21 s · El problema]
+Pero hay clientes que no saben que existís. <break time="0.6s" /> Pedidos que llegan por mil canales. <break time="0.6s" /> Y cotizaciones que se pierden sin respuesta. <break time="1.2s" />
+
+[21–28 s · El giro]
+¿Y si las solicitudes... llegaran solas? <break time="1s" /> Esto es ATAR. <break time="1.5s" />
+
+[28–55 s · La plataforma]
+Recibí solicitudes de compradores de toda la industria. <break time="1s" />
+Cotizá en minutos: precio, plazo y condiciones. <break time="1s" />
+Conversá con cada cliente para cerrar los detalles. <break time="1s" />
+Gestioná tus pedidos, de confirmado a entregado. <break time="1s" />
+Y medí tus resultados, mes a mes. <break time="1.5s" />
+
+[55–62 s · Cierre]
+ATAR. El punto de encuentro de la industria de la rafia. <break time="0.6s" /> Recibí. Cotizá. Vendé.

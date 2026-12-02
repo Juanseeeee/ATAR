@@ -171,7 +171,7 @@ export default function SupplierShowcaseCard({ supplier, compact = false }: { su
 
   return (
     <Link
-      className="group flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[22px] border border-[#e3e8f4] bg-white shadow-[0_2px_6px_rgba(15,23,42,0.04)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_22px_48px_rgba(24,71,255,0.12)]"
+      className="group @container flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[22px] border border-[#e3e8f4] bg-white shadow-[0_2px_6px_rgba(15,23,42,0.04)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_22px_48px_rgba(24,71,255,0.12)]"
       href={`/productos/${supplier.slug}`}
     >
       <div className="relative h-40 overflow-hidden sm:h-44">
@@ -192,25 +192,26 @@ export default function SupplierShowcaseCard({ supplier, compact = false }: { su
       </div>
 
       {/* El panel blanco se monta un poco sobre la foto. */}
-      <div className="relative -mt-4 flex flex-1 items-start gap-4 rounded-t-[22px] bg-white px-5 pb-5 pt-5 sm:gap-5 sm:px-6">
-        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-[16px] border border-[#eef1f7] bg-white shadow-[0_6px_18px_rgba(15,23,42,0.08)] sm:h-[72px] sm:w-[72px]">
+      <div className="relative -mt-4 flex flex-1 items-start gap-4 rounded-t-[22px] bg-white px-5 pb-5 pt-5 @lg:gap-5 @lg:px-6">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[14px] border border-[#eef1f7] bg-white shadow-[0_6px_18px_rgba(15,23,42,0.08)] @lg:h-[72px] @lg:w-[72px] @lg:rounded-[16px]">
           {logoUrl ? (
-            <Image alt={`Logo de ${supplier.name}`} className="h-12 w-12 object-contain sm:h-14 sm:w-14" height={56} src={logoUrl} width={56} />
+            <Image alt={`Logo de ${supplier.name}`} className="h-10 w-10 object-contain @lg:h-14 @lg:w-14" height={56} src={logoUrl} width={56} />
           ) : (
-            <CompanyLogo className="h-12 w-12" logoUrl={null} name={supplier.name} rounded="rounded-[12px]" textClassName="text-[15px]" tone="bg-[#eef3ff] text-[#1f5bff]" />
+            <CompanyLogo className="h-10 w-10 @lg:h-12 @lg:w-12" logoUrl={null} name={supplier.name} rounded="rounded-[12px]" textClassName="text-[14px]" tone="bg-[#eef3ff] text-[#1f5bff]" />
           )}
         </div>
-        <span aria-hidden="true" className="hidden w-px self-stretch bg-[#e6eaf3] sm:block" />
+        <span aria-hidden="true" className="hidden w-px self-stretch bg-[#e6eaf3] @lg:block" />
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <p className="flex min-w-0 items-center gap-2 text-[18px] font-bold leading-tight tracking-[-0.02em] text-[#0b1533] sm:text-[22px]">
-                <span className="truncate">{supplier.name}</span>
-                {supplier.isVerified ? <VerifiedBadge className="h-5 w-5 shrink-0" /> : null}
+              {/* El nombre puede ir en dos renglones: en tarjetas angostas no se corta. */}
+              <p className="line-clamp-2 text-[18px] font-bold leading-tight tracking-[-0.02em] text-[#0b1533] @lg:text-[22px]">
+                {supplier.name}
+                {supplier.isVerified ? <VerifiedBadge className="ml-1.5 inline h-[18px] w-[18px] -translate-y-px align-middle @lg:h-5 @lg:w-5" /> : null}
               </p>
               {subtitle ? <p className="mt-1 truncate text-[15px] text-slate-500">{subtitle}</p> : null}
             </div>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#1f5bff] sm:h-11 sm:w-11 text-white shadow-[0_8px_20px_rgba(31,91,255,0.35)] transition group-hover:translate-x-0.5 group-hover:bg-[#194ee6]">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[#1f5bff] @lg:h-11 @lg:w-11 text-white shadow-[0_8px_20px_rgba(31,91,255,0.35)] transition group-hover:translate-x-0.5 group-hover:bg-[#194ee6]">
               <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24">
                 <path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
               </svg>

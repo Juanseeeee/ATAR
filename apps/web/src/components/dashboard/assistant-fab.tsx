@@ -26,7 +26,7 @@ function BotAvatar({ className = 'h-full w-full' }: { className?: string }) {
       alt="ATARIA"
       className={`${className} object-contain`}
       height={80}
-      src="/botatar.png?v=2"
+      src="/botatar.png?v=3"
       unoptimized
       width={80}
     />
@@ -128,7 +128,8 @@ export default function AssistantFab() {
     }
   }, []);
 
-  if (pathname?.endsWith('/mensajes')) {
+  // En los chats y en el inicio del panel de ventas (que ya es ATARIA) sobra.
+  if (pathname?.endsWith('/mensajes') || pathname === '/dashboard/proveedor') {
     return null;
   }
 

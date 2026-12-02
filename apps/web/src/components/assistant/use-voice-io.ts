@@ -64,6 +64,8 @@ export function useVoiceIO({
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  // Pidiendo el audio de la respuesta (todavía no suena).
+  const [preparingSpeech, setPreparingSpeech] = useState(false);
   const [seconds, setSeconds] = useState(0);
 
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -73,6 +75,14 @@ export function useVoiceIO({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voiceOnRef = useRef(true);
   const callbacksRef = useRef({ onTranscript, onError });
+
+  // Medidor de volumen (Web Audio) para animar a ATARIA: mientras graba lee el
+  // micrófono y mientras habla, la respuesta. Si el navegador no deja crear el
+  // contexto de audio, la animación usa su propio ritmo.
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const levelSourceRef = useRef<AudioNode | null>(null);
+  const levelBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
 
   useEffect(() => {
     callbacksRef.current = { onTranscript, onError };
@@ -109,22 +119,75 @@ export function useVoiceIO({
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Al salir: cortar micrófono, temporizador y audio.
+  // Al salir: cortar micrófono, temporizador, audio y medidor.
   useEffect(
     () => () => {
       discardRef.current = true;
       recorderRef.current?.stream.getTracks().forEach((track) => track.stop());
       if (timerRef.current) window.clearInterval(timerRef.current);
       audioRef.current?.pause();
+      levelSourceRef.current?.disconnect();
+      void audioContextRef.current?.close().catch(() => undefined);
+      audioContextRef.current = null;
+      analyserRef.current = null;
     },
     [],
   );
 
+  /** Contexto de audio con su analizador; null si el navegador no lo permite. */
+  const levelContext = useCallback(async () => {
+    try {
+      if (!audioContextRef.current) {
+        const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!Context) return null;
+        const context = new Context();
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.6;
+        audioContextRef.current = context;
+        analyserRef.current = analyser;
+        levelBufferRef.current = new Uint8Array(new ArrayBuffer(analyser.fftSize));
+      }
+      const context = audioContextRef.current;
+      if (context.state === 'suspended') await context.resume();
+      return context.state === 'running' && analyserRef.current ? { context, analyser: analyserRef.current } : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const detachLevel = useCallback(() => {
+    try {
+      levelSourceRef.current?.disconnect();
+    } catch {
+      // Ya estaba desconectado.
+    }
+    levelSourceRef.current = null;
+  }, []);
+
+  /**
+   * Volumen actual (0 a 1) de lo que se está grabando o reproduciendo, o null
+   * si no hay medidor. Se lee en cada cuadro de la animación, sin re-render.
+   */
+  const getLevel = useCallback((): number | null => {
+    const analyser = analyserRef.current;
+    const buffer = levelBufferRef.current;
+    if (!analyser || !buffer || !levelSourceRef.current) return null;
+    analyser.getByteTimeDomainData(buffer);
+    let sum = 0;
+    for (let index = 0; index < buffer.length; index += 1) {
+      const value = (buffer[index] - 128) / 128;
+      sum += value * value;
+    }
+    return Math.min(1, Math.sqrt(sum / buffer.length) * 4.5);
+  }, []);
+
   const stopSpeaking = useCallback(() => {
     audioRef.current?.pause();
     audioRef.current = null;
+    detachLevel();
     setSpeaking(false);
-  }, []);
+  }, [detachLevel]);
 
   const toggleVoice = useCallback(() => {
     const next = !voiceOnRef.current;
@@ -141,21 +204,41 @@ export function useVoiceIO({
   const speak = useCallback(
     async (reply: string) => {
       if (!voiceOnRef.current || !status?.voice || !reply || !token) return;
+      setPreparingSpeech(true);
       try {
         const audio = await atarApi.assistantSpeak(reply.slice(0, 700), token);
         if (!voiceOnRef.current) return;
         stopSpeaking();
         const player = new Audio(`data:${audio.mimeType};base64,${audio.audioBase64}`);
-        player.onended = () => setSpeaking(false);
+        player.onended = () => {
+          if (audioRef.current === player) {
+            detachLevel();
+            setSpeaking(false);
+          }
+        };
+        // Sólo se pasa el audio por el medidor si el contexto ya está andando:
+        // un contexto suspendido dejaría la respuesta muda.
+        const meter = await levelContext();
+        if (audioRef.current !== null || !voiceOnRef.current) return;
+        if (meter) {
+          const source = meter.context.createMediaElementSource(player);
+          source.connect(meter.analyser);
+          meter.analyser.connect(meter.context.destination);
+          levelSourceRef.current = source;
+        }
         audioRef.current = player;
         setSpeaking(true);
+        setPreparingSpeech(false);
         await player.play();
       } catch {
         // Sin voz (o el navegador bloqueó la reproducción): queda el texto.
+        detachLevel();
         setSpeaking(false);
+      } finally {
+        setPreparingSpeech(false);
       }
     },
-    [status?.voice, stopSpeaking, token],
+    [detachLevel, levelContext, status?.voice, stopSpeaking, token],
   );
 
   async function handleRecording(blob: Blob) {
@@ -204,6 +287,7 @@ export function useVoiceIO({
       if (event.data.size > 0) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
+      detachLevel();
       stream.getTracks().forEach((track) => track.stop());
       if (timerRef.current) window.clearInterval(timerRef.current);
       timerRef.current = null;
@@ -212,6 +296,19 @@ export function useVoiceIO({
       void handleRecording(new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || 'audio/webm' }));
     };
     recorderRef.current = recorder;
+    // El micrófono al medidor (sin salida a los parlantes).
+    const meter = await levelContext();
+    if (meter && stream.active) {
+      detachLevel();
+      try {
+        meter.analyser.disconnect();
+      } catch {
+        // No estaba conectado a la salida.
+      }
+      const source = meter.context.createMediaStreamSource(stream);
+      source.connect(meter.analyser);
+      levelSourceRef.current = source;
+    }
     recorder.start();
     setRecording(true);
     setSeconds(0);
@@ -235,6 +332,8 @@ export function useVoiceIO({
     speak,
     stopSpeaking,
     speaking,
+    preparingSpeech,
+    getLevel,
     recording,
     transcribing,
     seconds,

@@ -1234,7 +1234,7 @@ export default function RequestWizard() {
         ) : null}
       </div>
       <div className={`${card} flex items-start gap-3 p-4`}>
-        <Image alt="" className="h-10 w-10 shrink-0 object-contain" height={40} src="/botatar.png?v=2" unoptimized width={40} />
+        <Image alt="" className="h-10 w-10 shrink-0 object-contain" height={40} src="/botatar.png?v=3" unoptimized width={40} />
         <p className="text-[14px] leading-relaxed text-slate-600">{tip}</p>
       </div>
     </aside>
