@@ -1,0 +1,33 @@
+ATAR — "Toda la industria conectada" (reel vertical 1080x1920, 30 fps, 30 s)
+
+VIDEOS
+  atar-reel-final.mp4      Versión final con música y efectos.
+  atar-reel-preview.mp4    Previsualización liviana (540x960).
+  atar-reel-no-audio.mp4   Sin audio, para montar la locución.
+
+AUDIO (WAV 44,1 kHz estéreo, 30 s, sincronizado con el video)
+  atar-reel-music.wav        Banda sonora completa (música + efectos).
+  atar-reel-solo-musica.wav  Solo música.
+  atar-reel-efectos.wav      Solo efectos de sonido.
+  La música y los efectos son originales, sintetizados por código (sin samples ni licencias de terceros).
+
+ESCENAS
+  0-4 s    El problema: industria desconectada.        "Una industria. Miles de oportunidades."
+  4-9 s    El comprador busca en el catálogo de ATAR.  "Encontrá lo que necesitás para producir."
+  9-14 s   El proveedor publica sus productos.         "Conectá tu empresa con nuevos clientes."
+  14-20 s  Solicitud a tres proveedores y propuestas.  "Solicitá cotizaciones y compará propuestas."
+  20-26 s  Plano general de toda la red.               "Toda la cadena del polipropileno en un solo lugar."
+  26-30 s  Cierre con el logo original.                "ATAR — El punto de encuentro de la industria de la rafia."
+  El golpe musical final cae con la aparición del logo (26,9 s); el último segundo queda fijo.
+
+PROYECTO FUENTE (Remotion, carpeta reel/)
+  src/industria/iso.ts          Proyección isométrica y utilidades.
+  src/industria/objetos.tsx     Objetos: naves, silos, telar, cinta, big bags, sacos, rollos, bobinas, camiones, personas.
+  src/industria/mundo.tsx       Mapa del mundo, rutas, conexiones y animaciones por escena.
+  src/industria/Industria.tsx   Cámara, textos, interfaz, cierre y audio.
+  scripts/make-industria-audio.mjs  Genera la música y los efectos.
+  public/industria/             Logo original de ATAR y pistas de audio.
+
+  Ver en vivo:     cd reel && npx remotion studio src/index.ts   (composición "AtarIndustria")
+  Rehacer audio:   cd reel && node scripts/make-industria-audio.mjs
+  Renderizar:      cd reel && npx remotion render src/index.ts AtarIndustria salida.mp4 --codec=h264 --crf=16

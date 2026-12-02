@@ -60,7 +60,7 @@ function suppliersFor(categories: string[], suppliers: SupplierDirectoryRecord[]
 function Avatar() {
   return (
     <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-white p-0.5">
-      <Image alt="ATARIA" className="h-full w-full object-contain" height={32} src="/botatar.png?v=2" unoptimized width={32} />
+      <Image alt="ATARIA" className="h-full w-full object-contain" height={32} src="/botatar.png?v=3" unoptimized width={32} />
     </span>
   );
 }
@@ -180,7 +180,7 @@ export default function PublicAtariaChat({ open, onClose }: { open: boolean; onC
       <div aria-label="Charlá con ATARIA" aria-modal="true" className="flex h-[min(88svh,680px)] w-full max-w-[520px] flex-col overflow-hidden rounded-t-3xl bg-white shadow-[0_30px_80px_rgba(2,6,23,0.35)] sm:rounded-3xl" role="dialog">
         <div className="flex items-center gap-3 bg-[linear-gradient(135deg,#1238d6,#1f5bff)] px-5 py-4 text-white">
           <span className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full bg-white/15 p-1">
-            <Image alt="" className="h-full w-full object-contain" height={44} src="/botatar.png?v=2" unoptimized width={44} />
+            <Image alt="" className="h-full w-full object-contain" height={44} src="/botatar.png?v=3" unoptimized width={44} />
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-[16px] font-bold leading-tight">ATARIA</p>

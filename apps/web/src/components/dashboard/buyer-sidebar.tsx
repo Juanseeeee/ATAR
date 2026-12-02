@@ -12,7 +12,7 @@ function Icon({ name, className = 'h-[19px] w-[19px]' }: { name: IconName; class
     plus: <path d="M12 5v14M5 12h14" />,
     home: (
       <>
-        <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
+        <path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17.1l-1.9-4.9-4.9-1.9 4.9-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8zM5.5 3.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5L3.4 5.6l1.5-.6z" />
       </>
     ),
     panel: (
@@ -103,7 +103,6 @@ export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }
   const groups: NavGroup[] = [
     {
       items: [
-        { label: 'Asistente', href: '/dashboard/comprador', icon: 'home', exact: true, tour: 'nav-inicio' },
         { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', tour: 'nav-mensajes', badge: messageCount },
         { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users', tour: 'nav-proveedores' },
         { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file', tour: 'nav-solicitudes' },
@@ -125,12 +124,10 @@ export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }
 
   function isActive(item: NavItem) {
     if (item.exact) return pathname === item.href;
-    // "Solicitar cotización" tiene su propio botón: no marca "Solicitudes".
-    if (pathname.startsWith('/dashboard/comprador/solicitudes/nueva')) return false;
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   }
 
-  const isNewRequest = pathname.startsWith('/dashboard/comprador/solicitudes/nueva');
+  const isAssistant = pathname === '/dashboard/comprador';
 
   return (
     <aside className="sticky top-0 z-40 hidden h-[100dvh] w-[76px] shrink-0 flex-col border-r border-slate-300 bg-white px-3 py-4 lg:flex xl:w-[248px] xl:px-4">
@@ -139,19 +136,21 @@ export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }
         <span className="hidden text-[18px] font-extrabold tracking-[-0.02em] text-slate-950 xl:inline">ATAR</span>
       </Link>
 
+      {/* ATARIA es la puerta principal del comprador. */}
       <Link
-        aria-label="Solicitar cotización"
-        className={`mb-3 flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1847ff] text-white shadow-[0_6px_16px_rgba(24,71,255,0.28)] transition hover:bg-[#0f3ff5] ${
-          isNewRequest ? 'ring-2 ring-[#1847ff]/30 ring-offset-2' : ''
+        aria-current={isAssistant ? 'page' : undefined}
+        aria-label="Asistente"
+        className={`mb-3 flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1847ff] text-white shadow-[0_6px_16px_rgba(24,71,255,0.28)] transition hover:bg-[#0f3ff5] xl:justify-start xl:px-4 ${
+          isAssistant ? 'ring-2 ring-[#1847ff]/30 ring-offset-2' : ''
         }`}
-        data-tour="buyer-cta"
-        href="/dashboard/comprador/solicitudes/nueva"
-        title="Solicitar cotización"
+        data-tour="nav-inicio"
+        href="/dashboard/comprador"
+        title="Asistente"
       >
         {/* globals.css: el color de los <a> va en un hijo. */}
-        <span className="inline-flex items-center gap-2 text-white">
-          <Icon className="h-[18px] w-[18px]" name="plus" />
-          <span className="hidden text-[14px] font-bold xl:inline">Solicitar cotización</span>
+        <span className="inline-flex items-center gap-2.5 text-white">
+          <Icon className="h-[19px] w-[19px]" name="home" />
+          <span className="hidden text-[14.5px] font-bold xl:inline">Asistente / Inicio</span>
         </span>
       </Link>
 

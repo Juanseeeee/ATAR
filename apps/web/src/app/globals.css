@@ -101,6 +101,12 @@ a:focus-visible,
   border-radius: inherit;
 }
 
+/* El campo de la barra de ATARIA ya marca el foco con el borde de toda la
+   barra (focus-within): el anillo propio quedaba como un segundo contorno. */
+textarea.composer-field:focus-visible {
+  outline: none;
+}
+
 /* ---------------------------------------------------------------------------
  * Animaciones del sitio público.
  * Todas se apagan si el sistema pide reducir el movimiento.
@@ -535,4 +541,185 @@ a:focus-visible,
   --color-violet-600: #1f5bff;
   --color-violet-700: #1747d6;
   --focus-ring: #1f5bff;
+}
+
+/* ---------------------------------------------------------------------------
+   ATARIA animada (components/assistant/ataria-character.tsx).
+   Las posiciones en % salen de la ilustración de 427 × 525.
+   --------------------------------------------------------------------------- */
+.ataria {
+  --ataria-level: 0;
+  container-type: inline-size;
+}
+.ataria-float {
+  animation: ataria-float 4.2s ease-in-out infinite;
+  will-change: transform;
+}
+.ataria-motion {
+  transition: transform 0.35s ease;
+}
+.ataria-antenna {
+  transform-origin: 49.8% 21.9%;
+  animation: ataria-antenna 3.6s ease-in-out infinite;
+}
+.ataria-antenna-glow {
+  position: absolute;
+  left: 49.8%;
+  top: 8.6%;
+  width: 19%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgb(var(--ataria-glow-rgb, 80 170 255) / 0.95) 0%, rgb(var(--ataria-glow-rgb, 80 170 255) / 0.5) 40%, rgb(var(--ataria-glow-rgb, 80 170 255) / 0) 70%);
+  opacity: 0;
+  pointer-events: none;
+}
+.ataria-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -3%;
+  width: 62%;
+  height: 7%;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(31, 70, 180, 0.35), rgba(31, 70, 180, 0));
+  animation: ataria-shadow 4.2s ease-in-out infinite;
+}
+.ataria-wave {
+  position: absolute;
+  left: 50.8%;
+  top: 48%;
+  width: 92%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 9999px;
+  border: 2px solid var(--ataria-ring, rgba(31, 91, 255, 0.35));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+.ataria-wave-2 {
+  width: 108%;
+  border-color: var(--ataria-ring-2, rgba(95, 227, 255, 0.35));
+}
+.ataria-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ataria-blink 5.5s ease-in-out infinite;
+}
+.ataria-alert {
+  position: absolute;
+  left: 79%;
+  top: 27%;
+  display: grid;
+  place-items: center;
+  width: 15%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: #f59e0b;
+  color: #fff;
+  font-weight: 800;
+  font-size: 11cqw;
+  line-height: 1;
+  box-shadow: 0 0 0 max(1px, 1.5cqw) #fff;
+  animation: ataria-pop 0.35s ease-out both;
+}
+
+/* Escuchando: postura atenta y ondas que siguen al micrófono. */
+.ataria[data-mood='listening'] .ataria-motion {
+  transform: translateY(-2%) scale(1.02);
+}
+.ataria[data-mood='listening'] .ataria-wave,
+.ataria[data-mood='speaking'] .ataria-wave {
+  opacity: calc(0.25 + var(--ataria-level) * 0.75);
+  scale: calc(1 + var(--ataria-level) * 0.16);
+}
+.ataria[data-mood='listening'] .ataria-wave-2,
+.ataria[data-mood='speaking'] .ataria-wave-2 {
+  scale: calc(1 + var(--ataria-level) * 0.28);
+}
+
+/* Pensando: la antena late y los ojos miran alrededor. */
+.ataria[data-mood='thinking'] .ataria-antenna-glow {
+  animation: ataria-antenna-pulse 1.1s ease-in-out infinite;
+}
+.ataria[data-mood='thinking'] .ataria-antenna {
+  animation-duration: 1.8s;
+}
+.ataria-eyes-look {
+  animation: ataria-look 2.4s ease-in-out infinite;
+}
+
+/* Hablando: rebote chico al ritmo de la voz. */
+.ataria[data-mood='speaking'] .ataria-motion {
+  transform: translateY(calc(var(--ataria-level) * -2.5%));
+  transition: transform 0.08s linear;
+}
+
+/* Listo: saltito de festejo. */
+.ataria[data-mood='success'] .ataria-motion {
+  animation: ataria-cheer 0.9s cubic-bezier(0.3, 1.4, 0.5, 1) 1;
+}
+.ataria[data-mood='success'] .ataria-antenna-glow {
+  animation: ataria-antenna-pulse 0.9s ease-out 1;
+}
+
+/* Error: se queda quieta, ladeada apenas, con el aviso ámbar. */
+.ataria[data-mood='error'] .ataria-float {
+  animation-play-state: paused;
+}
+.ataria[data-mood='error'] .ataria-motion {
+  transform: rotate(-4deg);
+}
+
+@keyframes ataria-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3.5%); }
+}
+@keyframes ataria-shadow {
+  0%, 100% { scale: 1; opacity: 1; }
+  50% { scale: 0.86; opacity: 0.7; }
+}
+@keyframes ataria-antenna {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(3deg); }
+}
+@keyframes ataria-antenna-pulse {
+  0%, 100% { opacity: 0; scale: 0.8; }
+  50% { opacity: 1; scale: 1.15; }
+}
+@keyframes ataria-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+@keyframes ataria-look {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(9px, -6px); }
+  55% { transform: translate(-9px, -4px); }
+  80% { transform: translate(0, 3px); }
+}
+@keyframes ataria-cheer {
+  0% { transform: translateY(0) rotate(0); }
+  35% { transform: translateY(-9%) rotate(-5deg) scale(1.04); }
+  65% { transform: translateY(0) rotate(4deg); }
+  100% { transform: translateY(0) rotate(0); }
+}
+@keyframes ataria-pop {
+  from { scale: 0; }
+  to { scale: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ataria-float,
+  .ataria-shadow,
+  .ataria-antenna,
+  .ataria-eyes,
+  .ataria-eyes-look,
+  .ataria[data-mood] .ataria-motion,
+  .ataria[data-mood] .ataria-antenna-glow {
+    animation: none !important;
+  }
+  .ataria[data-mood='thinking'] .ataria-antenna-glow {
+    opacity: 0.8;
+  }
 }

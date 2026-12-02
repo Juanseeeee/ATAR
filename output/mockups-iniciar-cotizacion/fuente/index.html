@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --blue:#1f5bff; --blue-d:#1238d6; --navy:#0b1f66; --ink:#0b1530; --line:#d6dce8; --soft:#eef3ff; --pub:/Users/nck/ATAR/apps/web/public; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:Inter, Arial, sans-serif; background:#f4f6fb; color:var(--ink); width:1600px; height:1000px; overflow:hidden; display:flex; }
+  svg { display:block; }
+  .ic { width:20px; height:20px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+
+  /* ---------- PANEL LATERAL ---------- */
+  aside { width:268px; flex:none; background:#fff; border-right:1px solid var(--line); display:flex; flex-direction:column; padding:20px 16px; }
+  .brand { display:flex; align-items:center; gap:10px; padding:2px 8px 20px; }
+  .brand img { width:30px; }
+  .brand b { font-size:19px; font-weight:800; letter-spacing:-.02em; }
+  .cta { display:flex; align-items:center; justify-content:center; gap:8px; height:46px; border-radius:12px; background:var(--blue); color:#fff; font-weight:700; font-size:14.5px; box-shadow:0 6px 16px rgba(31,91,255,.28); margin-bottom:18px; }
+  .group { font-size:11.5px; font-weight:600; color:#7a849c; padding:14px 10px 6px; }
+  nav a { display:flex; align-items:center; gap:12px; height:42px; padding:0 12px; border-radius:10px; font-size:14.5px; font-weight:500; color:#3b4560; text-decoration:none; }
+  nav a.on { background:var(--soft); color:var(--blue-d); font-weight:700; box-shadow:inset 3px 0 0 var(--blue); }
+  nav a .n { margin-left:auto; min-width:22px; height:22px; padding:0 7px; border-radius:11px; background:var(--blue); color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+  nav a .n.g { background:#e6ebf5; color:#46506a; }
+  .ataria { margin-top:auto; border-radius:14px; padding:14px; background:linear-gradient(140deg,#0b1f66,#1f5bff); color:#fff; position:relative; overflow:hidden; }
+  .ataria img { position:absolute; right:-6px; bottom:-8px; width:78px; }
+  .ataria p { font-size:13.5px; font-weight:700; }
+  .ataria span { display:block; font-size:12px; color:#c4d4ff; margin-top:3px; max-width:140px; line-height:1.4; }
+  .ataria i { display:inline-block; margin-top:10px; font-style:normal; font-size:12px; font-weight:700; background:#fff; color:var(--blue-d); padding:6px 10px; border-radius:8px; }
+  .me { display:flex; align-items:center; gap:10px; margin-top:14px; padding:10px; border:1px solid var(--line); border-radius:12px; }
+  .av { width:36px; height:36px; border-radius:50%; background:var(--soft); color:var(--blue-d); font-weight:800; font-size:13px; display:flex; align-items:center; justify-content:center; }
+  .me b { font-size:13.5px; display:block; } .me small { font-size:12px; color:#7a849c; }
+  .me svg { margin-left:auto; color:#9aa3b8; }
+
+  /* ---------- CONTENIDO ---------- */
+  main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .top { height:68px; flex:none; display:flex; align-items:center; gap:14px; padding:0 28px; background:#fff; border-bottom:1px solid var(--line); }
+  .search { flex:1; max-width:680px; height:44px; border:1.5px solid var(--line); border-radius:12px; display:flex; align-items:center; gap:10px; padding:0 14px; color:#7a849c; font-size:14.5px; }
+  .search kbd { margin-left:auto; font-family:inherit; font-size:11.5px; border:1px solid var(--line); border-radius:6px; padding:2px 6px; }
+  .region { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:600; color:#3b4560; border:1px solid var(--line); border-radius:10px; height:40px; padding:0 12px; }
+  .region img { width:20px; border-radius:3px; }
+  .bell { width:40px; height:40px; border:1px solid var(--line); border-radius:10px; display:flex; align-items:center; justify-content:center; position:relative; color:#3b4560; }
+  .bell::after { content:''; position:absolute; top:9px; right:10px; width:8px; height:8px; border-radius:50%; background:#ef4444; border:2px solid #fff; }
+
+  .scroll { padding:24px 28px; display:flex; flex-direction:column; gap:22px; }
+
+  .hero { position:relative; border-radius:18px; overflow:hidden; background:radial-gradient(120% 140% at 85% 30%, #1f5bff 0%, #0b1f66 55%); color:#fff; height:250px; padding:32px 36px; }
+  .hero .imgs { position:absolute; right:0; top:0; bottom:0; width:48%; }
+  .hero .imgs img { position:absolute; object-fit:contain; }
+  .hero h4 { font-size:14px; color:#9db8ff; font-weight:600; }
+  .hero h1 { font-size:32px; line-height:1.12; font-weight:800; letter-spacing:-.025em; max-width:560px; margin-top:6px; }
+  .hero p { font-size:15px; color:rgba(255,255,255,.82); margin-top:10px; max-width:470px; line-height:1.5; }
+  .hero .btns { display:flex; gap:10px; margin-top:20px; }
+  .b1 { height:44px; padding:0 20px; border-radius:10px; background:#fff; color:var(--blue-d); font-weight:700; font-size:14px; display:flex; align-items:center; gap:8px; }
+  .b2 { height:44px; padding:0 20px; border-radius:10px; border:2px solid rgba(255,255,255,.9); font-weight:600; font-size:14px; display:flex; align-items:center; }
+
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .stat { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px 18px; display:flex; align-items:center; gap:14px; }
+  .stat .si { width:44px; height:44px; border-radius:12px; display:flex; align-items:center; justify-content:center; }
+  .stat b { font-size:24px; font-weight:800; letter-spacing:-.02em; display:block; line-height:1; }
+  .stat small { font-size:13px; color:#5d6781; display:block; margin-top:4px; }
+  .stat .go { margin-left:auto; color:#9aa3b8; }
+
+  .row { display:grid; grid-template-columns:1.55fr 1fr; gap:18px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .card h3 { font-size:17px; font-weight:800; letter-spacing:-.015em; display:flex; align-items:center; padding:16px 20px 12px; }
+  .card h3 a { margin-left:auto; font-size:13px; font-weight:600; color:var(--blue); text-decoration:none; }
+  .cats { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--line); }
+  .cat { display:flex; flex-direction:column; align-items:center; gap:8px; padding:14px 8px 16px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); font-size:13.5px; font-weight:700; text-align:center; }
+  .cat:nth-child(4n) { border-right:0; } .cat:nth-last-child(-n+4) { border-bottom:0; }
+  .cat .ci { width:76px; height:76px; border-radius:50%; background:var(--soft); display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .cat .ci img { width:66px; height:66px; object-fit:contain; }
+  .cat.all .ci { background:var(--blue); color:#fff; } .cat.all { color:var(--blue-d); background:#f6f8ff; }
+
+  .act li { list-style:none; display:flex; gap:12px; align-items:flex-start; padding:13px 20px; border-top:1px solid var(--line); }
+  .act .dot { width:38px; height:38px; flex:none; border-radius:10px; display:flex; align-items:center; justify-content:center; }
+  .act b { font-size:14px; display:block; } .act small { font-size:12.5px; color:#5d6781; }
+  .pill { margin-left:auto; flex:none; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:20px; }
+
+  .sups { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--line); }
+  .sup { display:flex; gap:12px; align-items:center; padding:14px 18px; border-right:1px solid var(--line); }
+  .sup:last-child { border-right:0; }
+  .lg { width:46px; height:46px; border-radius:12px; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:14px; background:#fff; overflow:hidden; }
+  .lg img { width:38px; }
+  .sup b { font-size:14px; display:flex; align-items:center; gap:5px; } .sup small { font-size:12.5px; color:#5d6781; }
+  .ver { color:var(--blue); }
+</style>
+</head>
+<body>
+<!-- ICONOS -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="tag" viewBox="0 0 24 24"><path d="M20 12 12 20l-8-8V4h8z"/><circle cx="8.5" cy="8.5" r="1.3"/></symbol>
+  <symbol id="box" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="bld" viewBox="0 0 24 24"><path d="M4 21V9l6-3v15M10 21V4l10 4v13M3 21h18M14 11h2M14 15h2"/></symbol>
+  <symbol id="heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></symbol>
+  <symbol id="srch" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="arr" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><path d="M12 6h.01M12 12h.01M12 18h.01"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+  <symbol id="truck" viewBox="0 0 24 24"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></symbol>
+</svg>
+
+<aside>
+  <div class="brand"><img src="file:///Users/nck/ATAR/apps/web/public/logoatar.png"><b>ATAR</b></div>
+  <div class="cta"><svg class="ic"><use href="#plus"/></svg>Solicitar cotización</div>
+  <nav>
+    <a class="on"><svg class="ic"><use href="#home"/></svg>Inicio</a>
+    <a><svg class="ic"><use href="#grid"/></svg>Catálogo</a>
+    <a><svg class="ic"><use href="#bld"/></svg>Proveedores</a>
+    <div class="group">Mis compras</div>
+    <a><svg class="ic"><use href="#file"/></svg>Solicitudes<span class="n g">4</span></a>
+    <a><svg class="ic"><use href="#tag"/></svg>Cotizaciones<span class="n">3</span></a>
+    <a><svg class="ic"><use href="#box"/></svg>Pedidos</a>
+    <a><svg class="ic"><use href="#chat"/></svg>Mensajes<span class="n">2</span></a>
+    <a><svg class="ic"><use href="#heart"/></svg>Favoritos</a>
+    <div class="group">Cuenta</div>
+    <a><svg class="ic"><use href="#gear"/></svg>Mi empresa</a>
+    <a><svg class="ic"><use href="#help"/></svg>Ayuda</a>
+  </nav>
+  <div class="ataria">
+    <img src="file:///Users/nck/ATAR/apps/web/public/botatar.png">
+    <p>¿Te ayudo a cotizar?</p>
+    <span>ATARIA arma tu solicitud en un minuto.</span>
+    <i>Hablar con ATARIA</i>
+  </div>
+  <div class="me">
+    <div class="av">MG</div>
+    <div><b>Martín Gómez</b><small>Envases del Sur S.A.</small></div>
+    <svg class="ic" style="width:18px;height:18px"><use href="#dots"/></svg>
+  </div>
+</aside>
+
+<main>
+  <div class="top">
+    <div class="search"><svg class="ic"><use href="#srch"/></svg>Buscá productos, materiales o proveedores<kbd>⌘ K</kbd></div>
+    <div class="region"><img src="file:///Users/nck/ATAR/apps/web/public/flags/ar.png" onerror="this.remove()">Argentina</div>
+    <div class="bell"><svg class="ic"><use href="#bell"/></svg></div>
+  </div>
+
+  <div class="scroll">
+    <section class="hero">
+      <div class="imgs">
+        <img src="file:///Users/nck/ATAR/apps/web/public/rollo.png" style="height:118%;right:-4%;top:-6%">
+        <img src="file:///Users/nck/ATAR/apps/web/public/bigbag.png" style="height:125%;right:30%;top:-14%">
+      </div>
+      <h4>Hola, Martín</h4>
+      <h1>Encontrá proveedores industriales y cotizá en un solo lugar</h1>
+      <p>Descubrí productos, compará alternativas y conectá con fabricantes y distribuidores.</p>
+      <div class="btns"><div class="b1">Solicitar cotización<svg class="ic" style="width:16px;height:16px"><use href="#arr"/></svg></div><div class="b2">Explorar productos</div></div>
+    </section>
+
+    <div class="stats">
+      <div class="stat"><div class="si" style="background:#eef3ff;color:#1f5bff"><svg class="ic"><use href="#file"/></svg></div><div><b>4</b><small>Solicitudes abiertas</small></div><svg class="ic go"><use href="#chev"/></svg></div>
+      <div class="stat"><div class="si" style="background:#fff4e5;color:#d97706"><svg class="ic"><use href="#tag"/></svg></div><div><b>3</b><small>Con propuestas para comparar</small></div><svg class="ic go"><use href="#chev"/></svg></div>
+      <div class="stat"><div class="si" style="background:#e9f8ef;color:#16a34a"><svg class="ic"><use href="#truck"/></svg></div><div><b>2</b><small>Pedidos en curso</small></div><svg class="ic go"><use href="#chev"/></svg></div>
+      <div class="stat"><div class="si" style="background:#fdeef3;color:#e11d48"><svg class="ic"><use href="#heart"/></svg></div><div><b>6</b><small>Proveedores favoritos</small></div><svg class="ic go"><use href="#chev"/></svg></div>
+    </div>
+
+    <div class="row">
+      <div class="card">
+        <h3>Categorías<a>Ver todo el catálogo</a></h3>
+        <div class="cats">
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-bigbags.png"></div>Big bags</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-bolsas.png"></div>Sacos y bolsas</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-telas.png"></div>Telas</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-hilos.png"></div>Hilos y cintas</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-polimeros.png"></div>Polímeros</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-tintas.png"></div>Tintas</div>
+          <div class="cat"><div class="ci"><img src="file:///Users/nck/ATAR/apps/web/public/categorias/ico-maquinaria.png"></div>Maquinaria</div>
+          <div class="cat all"><div class="ci"><svg class="ic" style="width:28px;height:28px"><use href="#arr"/></svg></div>Ver todo</div>
+        </div>
+      </div>
+
+      <div class="card act">
+        <h3>Retomá donde dejaste<a>Ver todas</a></h3>
+        <ul>
+          <li><div class="dot" style="background:#fff4e5;color:#d97706"><svg class="ic"><use href="#tag"/></svg></div><div><b>Big bags 90×90×120 cm</b><small>3 propuestas · hace 2 h</small></div><span class="pill" style="background:#fff4e5;color:#b45309">Comparar</span></li>
+          <li><div class="dot" style="background:#eef3ff;color:#1f5bff"><svg class="ic"><use href="#file"/></svg></div><div><b>Tela tubular 60 cm laminada</b><small>Esperando respuestas · ayer</small></div><span class="pill" style="background:#eef3ff;color:#1238d6">Abierta</span></li>
+          <li><div class="dot" style="background:#e9f8ef;color:#16a34a"><svg class="ic"><use href="#truck"/></svg></div><div><b>Sacos 50 kg con impresión</b><small>Pedido en preparación · 3 días</small></div><span class="pill" style="background:#e9f8ef;color:#15803d">En curso</span></li>
+          <li><div class="dot" style="background:#f1f3f8;color:#5d6781"><svg class="ic"><use href="#check"/></svg></div><div><b>Hilo multifilamento PP</b><small>Entregado · 12 oct</small></div><span class="pill" style="background:#f1f3f8;color:#46506a">Cerrada</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Proveedores recomendados<a>Ver todos</a></h3>
+      <div class="sups">
+        <div class="sup"><div class="lg"><img src="file:///Users/nck/ATAR/apps/web/public/logos/envapack-sa.svg"></div><div><b>Envapack S.A. <svg class="ic ver" style="width:15px;height:15px"><use href="#check"/></svg></b><small>Big bags · Córdoba</small></div></div>
+        <div class="sup"><div class="lg"><img src="file:///Users/nck/ATAR/apps/web/public/logos/proveedor-metal-demo-srl.svg"></div><div><b>Metal Demo S.R.L. <svg class="ic ver" style="width:15px;height:15px"><use href="#check"/></svg></b><small>Maquinaria · Buenos Aires</small></div></div>
+        <div class="sup"><div class="lg" style="color:#16a34a;background:#e9f8ef">RT</div><div><b>Rafia Textil</b><small>Telas · Santa Fe</small></div></div>
+        <div class="sup"><div class="lg" style="color:#6440e8;background:#f3f0ff">PN</div><div><b>Polímeros del Norte</b><small>Polímeros · Tucumán</small></div></div>
+      </div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

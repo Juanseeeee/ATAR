@@ -1,12 +1,11 @@
 'use client';
 
-import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { useAuth } from '@/components/auth/auth-provider';
 import LocationPicker, { localityLabel } from '@/components/location/location-picker';
-import { AtariaAvatar, Bubble, primaryButton, secondaryButton } from '@/components/new-request/flow-screens';
+import { Bubble, primaryButton, secondaryButton } from '@/components/new-request/flow-screens';
 import Stars from '@/components/ui/stars';
 import {
   atarApi,
@@ -26,6 +25,8 @@ import {
 } from '@/lib/atar-api';
 import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
 import { getDefaultUnit } from '@/lib/request-units';
+import { AtariaShowcase, AtarBrand, HomeWaves, ProfileTalkCard, ProfileWriteCard } from './advisor-home';
+import AtariaCharacter, { type AtariaMood } from './ataria-character';
 import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage } from './use-voice-io';
 
 /**
@@ -41,11 +42,6 @@ import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage }
  */
 
 const STORAGE_KEY = 'atar:buyer:advisor';
-const EXAMPLES = [
-  'Necesito 1500 metros de tela tubular de 90 cm de boca, 70 gramos',
-  'Tres telas tubulares y dos planas, te paso las medidas',
-  'Necesito cotizar 5000 bolsas para papa de 20 kg',
-];
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
 /** A cuántos proveedores se puede pedir cotización de una vez. */
 const MAX_QUOTE_SUPPLIERS = 6;
@@ -147,7 +143,9 @@ function Icon({
   name,
   className = 'h-5 w-5',
 }: {
-  name: 'mic' | 'stop' | 'camera' | 'send' | 'speaker' | 'mute' | 'keyboard' | 'pin' | 'tag' | 'star' | 'check' | 'chat' | 'plus' | 'file' | 'clip' | 'pencil' | 'trash';
+  name:
+    | 'mic' | 'stop' | 'camera' | 'send' | 'speaker' | 'mute' | 'keyboard' | 'pin' | 'tag' | 'star' | 'check' | 'chat' | 'plus' | 'file' | 'clip' | 'pencil' | 'trash'
+    | 'upload';
   className?: string;
 }) {
   const paths = {
@@ -198,11 +196,31 @@ function Icon({
         <path d="M14 3v5h5M9 13h6M9 17h4" />
       </>
     ),
+    upload: (
+      <>
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+        <path d="M14 3v5h5M12 18v-7M9 14l3-3 3 3" />
+      </>
+    ),
   };
   return (
     <svg aria-hidden="true" className={`${className} shrink-0`} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} viewBox="0 0 24 24">
       {paths[name]}
     </svg>
+  );
+}
+
+const NARROW_QUERY = '(max-width: 639px)';
+/** Pantalla de celular (para textos más cortos donde no entran). */
+function useNarrowScreen() {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia(NARROW_QUERY);
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false,
   );
 }
 
@@ -226,6 +244,20 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
   const [busy, setBusy] = useState<'thinking' | 'ranking' | 'sending' | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Festejo de ATARIA cuando sale un pedido (dura un par de segundos).
+  const [celebrating, setCelebrating] = useState(false);
+  const celebrateTimerRef = useRef<number | null>(null);
+  const celebrate = useCallback(() => {
+    if (celebrateTimerRef.current) window.clearTimeout(celebrateTimerRef.current);
+    setCelebrating(true);
+    celebrateTimerRef.current = window.setTimeout(() => setCelebrating(false), 2200);
+  }, []);
+  useEffect(
+    () => () => {
+      if (celebrateTimerRef.current) window.clearTimeout(celebrateTimerRef.current);
+    },
+    [],
+  );
   const [restored, setRestored] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -315,10 +347,19 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
 
   const append = useCallback((...next: Entry[]) => setEntries((current) => [...current, ...next]), []);
 
+  // La charla en curso empezó por voz: el panel de voz acompaña hasta que
+  // ATARIA termina de responder.
+  const [voiceTurn, setVoiceTurn] = useState(false);
   const voice = useVoiceIO({
     token,
-    onError: setError,
-    onTranscript: (heard) => sendTurn(heard),
+    onError: (message) => {
+      setError(message);
+      if (message) setVoiceTurn(false);
+    },
+    onTranscript: (heard) => {
+      setVoiceTurn(true);
+      return sendTurn(heard);
+    },
   });
 
   /** Muestra lo que devolvió el servidor (por Claude o por un botón). */
@@ -454,6 +495,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       );
       const reply = `Listo, le mandé tu pedido a ${contact.supplierName}. Cuando el vendedor responda te llega una notificación; también podés seguir la charla en Mensajes.`;
       append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      celebrate();
       void voice.speak(reply);
     } catch (caught) {
       setError(errorText(caught, 'No pude enviar el mensaje. Probá de nuevo.'));
@@ -534,6 +576,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
         token,
       );
       markSent(entryId, result.requestId);
+      celebrate();
       const reply = `Listo, le mandé tu pedido a ${choice.sellerName} de ${choice.supplierName}, con el PDF, por el chat. Cuando te confirme precio y plazo lo aceptás y queda como orden.`;
       append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
       router.push(messagesHref(result));
@@ -572,6 +615,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
         token,
       );
       markSent(entryId, result.requestId);
+      celebrate();
       const count = result.recipients.length;
       const reply = `Listo, le pedí cotización a ${count === 1 ? result.recipients[0].supplierName : `${count} proveedores`}: a cada vendedor le llegó el pedido en PDF por el chat. Cuando coticen, los comparás y elegís.`;
       append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, { id: newId(), kind: 'dispatched', result });
@@ -624,6 +668,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
   function sendText(value = text) {
     const trimmed = value.trim();
     if (!trimmed || busy) return;
+    setVoiceTurn(false);
     setText('');
     void sendTurn(trimmed);
   }
@@ -654,24 +699,47 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     }
   }
 
+  const narrow = useNarrowScreen();
   const unavailable = voice.status?.assistant === false;
   const working = Boolean(busy) || voice.transcribing;
   const started = entries.length > 0;
   const lastOrderId = [...entries].reverse().find((entry) => entry.kind === 'order')?.id;
+  // Panel de voz: mientras graba, entiende el audio, piensa la respuesta de
+  // una charla por voz o la dice en voz alta.
+  const voiceStage =
+    voice.recording || voice.transcribing || voice.speaking || voice.preparingSpeech || (voiceTurn && busy === 'thinking');
+  const lastReply = [...entries].reverse().find((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text' && entry.role === 'assistant')?.text ?? '';
+  // Qué hace ATARIA ahora, según lo que pasa de verdad en la conversación.
+  const mood: AtariaMood = voice.recording
+    ? 'listening'
+    : voice.speaking
+      ? 'speaking'
+      : voice.transcribing || voice.preparingSpeech || busy
+        ? 'thinking'
+        : celebrating
+          ? 'success'
+          : error
+            ? 'error'
+            : 'idle';
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-150px)] w-full max-w-[860px] flex-col px-4 pt-4 lg:min-h-[calc(100dvh-72px)] lg:px-6">
+    <div className="relative isolate flex min-h-[calc(100dvh-76px)] w-full flex-col lg:min-h-[calc(100dvh-64px)] bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),radial-gradient(900px_700px_at_100%_100%,rgba(31,91,255,0.10),rgba(31,91,255,0)_70%),radial-gradient(700px_500px_at_0%_100%,rgba(31,91,255,0.05),rgba(31,91,255,0)_70%),linear-gradient(180deg,#f7f9fe_0%,#eef2fc_100%)]">
+    {!started ? <HomeWaves tone="blue" /> : null}
+    <div className="relative mx-auto flex w-full max-w-[1180px] flex-1 flex-col px-4 pt-4 lg:px-6">
       {/* Encabezado */}
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2 text-[13.5px] font-semibold text-slate-700">
-          <AtariaAvatar />
-          ATARIA · tu asesora de compras
-        </span>
+      <div className={`flex items-center gap-3 ${started ? 'justify-between' : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
+        {started ? (
+          <span className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-800">
+            <AtariaCharacter className="w-11" getLevel={voice.getLevel} mood={mood} />
+            <span className="hidden sm:inline">ATARIA · tu asesora de compras</span>
+            <span className="sm:hidden">ATARIA</span>
+          </span>
+        ) : null}
         <span className="flex items-center gap-1">
           {voice.status?.voice ? (
             <button
               aria-pressed={voice.voiceOn}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-slate-600 hover:bg-white"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-slate-600 hover:bg-white/80"
               onClick={voice.toggleVoice}
               title={voice.voiceOn ? 'Apagar la voz' : 'Activar la voz'}
               type="button"
@@ -681,9 +749,10 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
             </button>
           ) : null}
           {started ? (
-            <button className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-slate-600 hover:bg-white" onClick={reset} type="button">
+            <button className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-slate-600 hover:bg-white/80" onClick={reset} type="button">
               <Icon className="h-4 w-4" name="plus" />
-              Nueva búsqueda
+              <span className="hidden sm:inline">Nueva búsqueda</span>
+              <span className="sm:hidden">Nueva</span>
             </button>
           ) : null}
         </span>
@@ -706,67 +775,54 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       {/* Bienvenida (estilo "¿en qué te ayudo?") o la conversación */}
       <div aria-live="polite" className="flex-1 py-6">
         {!started ? (
-          <div className="mx-auto flex max-w-[640px] flex-col items-center pt-[6vh] text-center">
-            <Image alt="" className="h-14 w-14" height={56} src="/logoatar.png" width={56} />
-            <h1 className="mt-4 text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-slate-950 sm:text-[34px]">
-              {firstName ? `${firstName}, ¿qué necesitás comprar?` : '¿Qué necesitás comprar?'}
+          <div className="mx-auto flex max-w-[1080px] flex-col items-center text-center">
+            <AtarBrand tone="blue" />
+            <h1 className="mt-2.5 text-[28px] font-extrabold leading-[1.08] tracking-[-0.035em] text-slate-950 sm:mt-5 sm:text-[44px] sm:[@media(max-height:960px)]:mt-3 sm:[@media(max-height:960px)]:text-[38px]">
+              {firstName ? `${firstName}, ¿qué necesitás ` : '¿Qué necesitás '}
+              <span className="text-[#1847ff]">comprar?</span>
             </h1>
-            <p className="mt-2 max-w-[520px] text-[15px] text-slate-600">
-              Contámelo como se lo dirías a tu vendedor. Armo la ficha de cada producto, te pregunto lo que falte y te muestro los proveedores que más te
-              convienen. Después le mandás tu pedido al vendedor.
+            <p className="mt-2 max-w-[920px] text-[14.5px] leading-relaxed text-slate-600 sm:text-[16px]">
+              Contale a ATARIA tu necesidad y te ayuda a armar la solicitud, encontrar proveedores y obtener cotizaciones.
             </p>
 
-            <div className="mt-7 grid w-full gap-3 sm:grid-cols-2" data-tour="advisor-start">
-              <button
-                className="group flex items-center gap-3.5 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#1f5bff] hover:shadow-md disabled:opacity-60"
+            <div className="mt-5 flex w-full justify-center sm:mt-7 [@media(max-height:960px)]:mt-4">
+              <AtariaShowcase
+                badge="Qué hace por vos"
+                getLevel={voice.getLevel}
+                items={[
+                  { text: 'Entiende lo que necesitás' },
+                  { text: 'Arma la solicitud por vos' },
+                  { text: 'Busca proveedores verificados' },
+                  { text: 'Te ayuda a comparar cotizaciones' },
+                ]}
+                mood={mood}
+                subtitle="Tu asistente inteligente de compras industriales"
+                tone="blue"
+              />
+            </div>
+
+            <div className="mt-5 grid w-full max-w-[1065px] gap-3 sm:mt-7 sm:grid-cols-2 sm:gap-4 [@media(max-height:960px)]:mt-4" data-tour="advisor-start">
+              <ProfileTalkCard
+                tone="blue"
                 disabled={unavailable || !voice.canDictate || working}
+                icon={<Icon className="h-7 w-7 sm:h-9 sm:w-9" name="mic" />}
                 onClick={() => void voice.startRecording()}
-                type="button"
-              >
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#1f5bff] text-white">
-                  <Icon className="h-6 w-6" name="mic" />
-                </span>
-                <span>
-                  <span className="block text-[15.5px] font-bold text-slate-950">Hablar con ATARIA</span>
-                  <span className="block text-[13px] text-slate-500">Decilo con tu voz, como en un audio</span>
-                </span>
-              </button>
-              <button
-                className="group flex items-center gap-3.5 rounded-2xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#1f5bff] hover:shadow-md disabled:opacity-60"
+                text="Decilo con tu voz, como en un audio"
+                title="Hablar con ATARIA"
+              />
+              <ProfileWriteCard
+                tone="blue"
                 disabled={unavailable}
+                icon={<Icon className="h-7 w-7 sm:h-9 sm:w-9" name="upload" />}
                 onClick={() => inputRef.current?.focus()}
-                type="button"
-              >
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
-                  <Icon className="h-6 w-6" name="keyboard" />
-                </span>
-                <span>
-                  <span className="block text-[15.5px] font-bold text-slate-950">Escribir lo que necesito</span>
-                  <span className="block text-[13px] text-slate-500">O mandame una foto o el PDF del pedido</span>
-                </span>
-              </button>
+                text="Adjuntá una lista, un plano, una foto o un PDF"
+                title="Escribir mi pedido"
+              />
             </div>
 
-            <div className="mt-6 flex flex-wrap justify-center gap-2" data-tour="advisor-examples">
-              {EXAMPLES.map((example) => (
-                <button
-                  className="rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-[13px] text-slate-700 transition hover:border-[#1f5bff] hover:text-[#1f5bff] disabled:opacity-60"
-                  disabled={unavailable || working}
-                  key={example}
-                  onClick={() => sendText(example)}
-                  type="button"
-                >
-                  {example}
-                </button>
-              ))}
-            </div>
-
-            <Link className="mt-6 text-[13px] font-semibold text-slate-500 hover:text-slate-800" href="/dashboard/comprador/solicitudes/nueva">
-              ¿Preferís armar una solicitud paso a paso? →
-            </Link>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="mx-auto w-full max-w-[860px] space-y-4">
             {entries.map((entry) => (
               <EntryView
                 busy={working}
@@ -789,9 +845,9 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
                 lines={state.lines}
               />
             ))}
-            {busy === 'thinking' || busy === 'ranking' || voice.transcribing ? (
+            {!voiceStage && (busy === 'thinking' || busy === 'ranking' || voice.transcribing) ? (
               <div className="flex items-center gap-2.5 text-[13.5px] text-slate-500">
-                <AtariaAvatar />
+                <AtariaCharacter className="w-14" mood="thinking" />
                 <span className="inline-flex items-center gap-1">
                   {voice.transcribing ? 'Escuchando tu audio' : busy === 'ranking' ? 'Buscando proveedores' : 'Pensando'}
                   <span className="animate-pulse">…</span>
@@ -804,27 +860,47 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       </div>
 
       {/* Barra para hablar, escribir o mandar una foto */}
-      <div data-tour="advisor-composer" className="sticky bottom-[76px] z-20 -mx-4 bg-gradient-to-t from-[#e9edf5] via-[#e9edf5] to-transparent px-4 pb-3 pt-4 lg:bottom-0 lg:-mx-6 lg:px-6 lg:pb-5">
+      <div data-tour="advisor-composer" className={`sticky bottom-[76px] z-20 -mx-4 px-4 pb-3 pt-4 lg:bottom-0 lg:-mx-6 lg:px-6 lg:pb-5 ${started ? 'bg-gradient-to-t from-[#e9effc] via-[#e9effc]/85 to-transparent' : ''}`}>
+        <div className="mx-auto w-full max-w-[1150px]">
         {error ? <p className="mb-2 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13.5px] text-rose-700">{error}</p> : null}
-        {voice.recording ? (
-          <div className="flex items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-2 pl-4 shadow-sm">
-            <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" />
-            <span className="flex-1 text-[14px] font-semibold text-rose-700">
-              Te escucho… {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}
-            </span>
-            <button className="h-10 rounded-xl px-3 text-[13.5px] font-semibold text-slate-600 hover:bg-white" onClick={() => voice.stopRecording(true)} type="button">
-              Cancelar
-            </button>
-            <button className={`${primaryButton} bg-rose-600 hover:bg-rose-700`} onClick={() => voice.stopRecording()} type="button">
-              <Icon className="h-4 w-4" name="stop" />
-              Listo
-            </button>
-          </div>
+        {voiceStage ? (
+          <VoiceStage
+            getLevel={voice.getLevel}
+            lastReply={lastReply}
+            mood={mood}
+            onCancel={() => voice.stopRecording(true)}
+            onDone={() => voice.stopRecording()}
+            onSilence={() => {
+              voice.stopSpeaking();
+              setVoiceTurn(false);
+            }}
+            seconds={voice.seconds}
+            showCharacter={started}
+            transcribing={voice.transcribing}
+          />
         ) : (
-          <div className="flex items-end gap-2 rounded-[22px] border border-slate-300 bg-white p-2 shadow-[0_8px_30px_-12px_rgba(15,23,42,0.25)] focus-within:border-[#1f5bff] focus-within:ring-4 focus-within:ring-[#1f5bff]/10">
+          <div className="flex items-end gap-2 rounded-[20px] border border-[#d7e0f5] bg-white p-2 pl-3 shadow-[0_14px_40px_-18px_rgba(15,23,42,0.35)] focus-within:border-[#1f5bff] focus-within:ring-4 focus-within:ring-[#1f5bff]/10">
+            <span className="hidden h-12 w-8 shrink-0 items-center justify-center text-slate-400 sm:flex">
+              <Icon name="chat" />
+            </span>
+            <textarea
+              className="max-h-36 min-h-[48px] flex-1 resize-none bg-transparent px-1 py-3 text-[16px] outline-none placeholder:text-slate-400 composer-field"
+              disabled={unavailable}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  sendText();
+                }
+              }}
+              placeholder={started ? 'Escribile a ATARIA…' : narrow ? '¿Qué necesitás?' : '¿Qué necesitás? Contale a ATARIA…'}
+              ref={inputRef}
+              rows={1}
+              value={text}
+            />
             <button
               aria-label="Mandar una foto o un PDF"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50"
+              className="flex h-12 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
               disabled={unavailable || working}
               onClick={() => fileRef.current?.click()}
               title="Mandar una foto o un PDF"
@@ -842,43 +918,102 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
               ref={fileRef}
               type="file"
             />
-            <textarea
-              className="max-h-36 min-h-[40px] flex-1 resize-none bg-transparent px-1 py-2 text-[15px] outline-none placeholder:text-slate-400"
-              disabled={unavailable}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  sendText();
-                }
-              }}
-              placeholder={started ? 'Escribile a ATARIA…' : 'Ej.: necesito 1500 metros de tela tubular de 90 cm'}
-              ref={inputRef}
-              rows={1}
-              value={text}
-            />
-            {text.trim() ? (
-              <button aria-label="Enviar" className={`${primaryButton} h-10 w-10 shrink-0 rounded-xl px-0`} disabled={working} onClick={() => sendText()} type="button">
-                <Icon className="h-5 w-5" name="send" />
-              </button>
-            ) : voice.canDictate ? (
+            {voice.canDictate ? (
               <button
                 aria-label="Hablar con ATARIA"
-                className={`${primaryButton} h-10 w-10 shrink-0 rounded-xl px-0`}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] border border-[#d7e0f5] bg-[#f5f8ff] text-[#1f3fae] transition hover:border-[#1f5bff]/50 hover:bg-[#eaf0ff] disabled:opacity-50"
                 disabled={unavailable || working}
                 onClick={() => void voice.startRecording()}
                 title="Hablar con ATARIA"
                 type="button"
               >
-                <Icon className="h-5 w-5" name="mic" />
+                <Icon className="h-6 w-6" name="mic" />
               </button>
             ) : null}
+            <button
+              aria-label="Enviar"
+              className="flex h-12 w-[60px] shrink-0 items-center justify-center rounded-[14px] bg-[#1847ff] text-white shadow-[0_8px_20px_-6px_rgba(24,71,255,0.6)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:hover:brightness-100"
+              disabled={unavailable || working || !text.trim()}
+              onClick={() => sendText()}
+              type="button"
+            >
+              <svg aria-hidden="true" className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" />
+              </svg>
+            </button>
           </div>
         )}
+        </div>
       </div>
+    </div>
     </div>
   );
 }
+
+/**
+ * Panel de voz sobre la barra de escribir: ATARIA grande escuchando, pensando
+ * o hablando, con lo que se puede hacer en cada momento.
+ */
+function VoiceStage({
+  mood,
+  getLevel,
+  seconds,
+  transcribing,
+  lastReply,
+  showCharacter,
+  onCancel,
+  onDone,
+  onSilence,
+}: {
+  mood: AtariaMood;
+  getLevel: () => number | null;
+  seconds: number;
+  transcribing: boolean;
+  lastReply: string;
+  showCharacter: boolean;
+  onCancel: () => void;
+  onDone: () => void;
+  onSilence: () => void;
+}) {
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const text =
+    mood === 'listening'
+      ? { title: 'Te escucho…', detail: 'Contame qué necesitás comprar. Cuando termines, tocá «Listo».' }
+      : mood === 'speaking'
+        ? { title: 'ATARIA te está respondiendo', detail: lastReply }
+        : { title: 'Pensando…', detail: transcribing ? 'Estoy entendiendo tu audio.' : 'Estoy armando la respuesta.' };
+  return (
+    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-3 overflow-hidden rounded-[22px] border border-[#d7e0f5] bg-[linear-gradient(135deg,#ffffff_0%,#f1f5ff_100%)] p-3 pr-4 shadow-[0_18px_44px_-20px_rgba(24,71,255,0.45)] sm:flex-nowrap sm:gap-6 sm:p-4 sm:pr-5">
+      {showCharacter ? <AtariaCharacter className="-my-1 w-[72px] sm:w-[104px]" getLevel={getLevel} mood={mood} /> : null}
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 text-[17px] font-bold leading-tight text-slate-950 sm:text-[20px]">
+          {mood === 'listening' ? <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" /> : null}
+          {text.title}
+          {mood === 'listening' ? <span className="whitespace-nowrap text-[14px] font-semibold tabular-nums text-rose-600">{time}</span> : null}
+        </p>
+        <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-slate-600 sm:text-[15px]">{text.detail}</p>
+      </div>
+      {mood === 'listening' ? (
+        <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
+          <button className="h-11 rounded-xl px-3 text-[14px] font-semibold text-slate-600 hover:bg-white" onClick={onCancel} type="button">
+            Cancelar
+          </button>
+          <button className={`${primaryButton} h-11 flex-1 sm:flex-none`} onClick={onDone} type="button">
+            <Icon className="h-4 w-4" name="stop" />
+            Listo
+          </button>
+        </div>
+      ) : mood === 'speaking' ? (
+        <button className={`${secondaryButton} h-11 w-full shrink-0 sm:w-auto`} onClick={onSilence} type="button">
+          <Icon className="h-4 w-4" name="mute" />
+          Silenciar
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+
 
 // ---------------------------------------------------------------------------
 

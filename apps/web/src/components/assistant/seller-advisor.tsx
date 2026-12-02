@@ -1,0 +1,877 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  ApiError,
+  atarApi,
+  type ConversationRecord,
+  type QuoteRecord,
+  type RequestRecord,
+  type SellerAdvisorCardRecord,
+  type SellerAdvisorTurnRecord,
+  type SellerDailySummaryRecord,
+  type SellerQuoteDraftRecord,
+} from '@/lib/atar-api';
+import { buildSellerSummary, mockSellerTurn, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
+import { useWorkspace } from '@/components/auth/workspace-provider';
+import { AtariaShowcase, AtarBrand, ExampleCards, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
+import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
+import { useVoiceIO } from './use-voice-io';
+
+/**
+ * Inicio del vendedor y del proveedor: ATARIA como asistente de ventas.
+ *
+ * Mismo diseño que el inicio del comprador, con los colores del panel de
+ * ventas (la escala `indigo` se corre al verde del vendedor o al violeta de la
+ * empresa dentro de `.theme-supplier`).
+ *
+ * - En el primer ingreso del día ATARIA saluda con el resumen: solicitudes
+ *   nuevas, mensajes sin leer, cotizaciones para seguir y pedidos para
+ *   actualizar, y lo dice en voz alta si la voz está activada.
+ * - La conversación usa /assistant/seller/turn. Mientras el servidor no lo
+ *   tenga (404), responde lib/seller-advisor-mock con los datos reales.
+ *   Contrato completo: docs/ataria-ventas.md.
+ */
+
+const BASE = '/dashboard/proveedor';
+const SELLER_EXAMPLES: ExampleItem[] = [
+  { label: '¿Qué solicitudes nuevas tengo?', text: '¿Qué solicitudes nuevas tengo?', icon: 'file' },
+  { label: 'Respondé mis mensajes sin leer', text: 'Mensajes sin leer', icon: 'chat' },
+  { label: 'Armá una cotización', text: 'Armá una cotización', icon: 'tag' },
+];
+const SUMMARY_DAY_KEY = 'atar:seller:summary-day';
+
+type Entry =
+  | { id: string; kind: 'text'; role: 'user' | 'assistant'; text: string }
+  | { id: string; kind: 'card'; card: SellerAdvisorCardRecord }
+  | { id: string; kind: 'suggestions'; items: string[] };
+
+const NARROW_QUERY = '(max-width: 639px)';
+/** Pantalla de celular (para textos más cortos donde no entran). */
+function useNarrowScreen() {
+  return useSyncExternalStore(
+    (onChange) => {
+      const media = window.matchMedia(NARROW_QUERY);
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(NARROW_QUERY).matches,
+    () => false,
+  );
+}
+
+let counter = 0;
+const newId = () => `s${Date.now().toString(36)}${(counter += 1)}`;
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function Icon({ name, className = 'h-5 w-5' }: { name: 'mic' | 'stop' | 'send' | 'speaker' | 'mute' | 'plus' | 'clip' | 'chat' | 'file' | 'tag' | 'box' | 'users' | 'pencil' | 'arrow' | 'copy'; className?: string }) {
+  const paths = {
+    mic: (
+      <>
+        <rect height="12" rx="3" width="6" x="9" y="2" />
+        <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+      </>
+    ),
+    stop: <rect height="12" rx="2" width="12" x="6" y="6" />,
+    send: <path d="M5 12h14M13 6l6 6-6 6" />,
+    arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+    speaker: <path d="M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />,
+    mute: <path d="M11 5 6 9H3v6h3l5 4zM22 9l-6 6M16 9l6 6" />,
+    plus: <path d="M12 5v14M5 12h14" />,
+    clip: <path d="m21 11.5-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a2 2 0 0 1-2.8-2.8l7.9-7.9" />,
+    chat: <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />,
+    file: (
+      <>
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+        <path d="M14 3v5h5M9 13h6M9 17h4" />
+      </>
+    ),
+    tag: (
+      <>
+        <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+        <path d="M7.5 7.5h.01" />
+      </>
+    ),
+    box: (
+      <>
+        <path d="M21 8 12 3 3 8v8l9 5 9-5z" />
+        <path d="M3 8l9 5 9-5M12 13v8" />
+      </>
+    ),
+    users: (
+      <>
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6" />
+      </>
+    ),
+    pencil: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+    copy: (
+      <>
+        <rect height="12" rx="2" width="12" x="8" y="8" />
+        <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+      </>
+    ),
+  };
+  return (
+    <svg aria-hidden="true" className={`${className} shrink-0`} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.9} viewBox="0 0 24 24">
+      {paths[name]}
+    </svg>
+  );
+}
+
+export default function SellerAdvisor({
+  token,
+  userId,
+  firstName,
+  openRequests,
+  myQuotes,
+}: {
+  token: string;
+  userId: string;
+  firstName: string;
+  openRequests: RequestRecord[];
+  myQuotes: QuoteRecord[];
+}) {
+  // Verde para el vendedor, violeta para la empresa (como el resto del panel).
+  const { isSeller } = useWorkspace();
+  const tone: AtariaTone = isSeller ? 'green' : 'violet';
+  const narrow = useNarrowScreen();
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [summary, setSummary] = useState<SellerDailySummaryRecord | null>(null);
+  const [firstToday, setFirstToday] = useState(false);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [voiceTurn, setVoiceTurn] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  // Si el servidor todavía no tiene la ATARIA de ventas, se usa el simulador.
+  const mockRef = useRef(false);
+  const entriesRef = useRef<Entry[]>([]);
+  const greetedRef = useRef(false);
+
+  const data: SellerData = { openRequests, myQuotes, conversations };
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = { openRequests, myQuotes, conversations };
+    entriesRef.current = entries;
+  });
+
+  // Chats del vendedor (mensajes sin leer y respuestas sugeridas).
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .getConversations(undefined, token)
+      .then((value) => {
+        if (!cancelled) setConversations(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Resumen del día: del servidor o, si todavía no existe, armado acá.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .sellerAdvisorSummary(token)
+      .then((value) => {
+        if (!cancelled) setSummary(value);
+      })
+      .catch(() => {
+        if (!cancelled) setSummary(buildSellerSummary(dataRef.current));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, openRequests, myQuotes, conversations]);
+
+  // ¿Es el primer ingreso del día? (se lee después de montar).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const key = `${SUMMARY_DAY_KEY}:${userId}`;
+        if (window.localStorage.getItem(key) !== today()) {
+          window.localStorage.setItem(key, today());
+          setFirstToday(true);
+        }
+      } catch {
+        // Sin almacenamiento: el resumen se muestra igual, sin el saludo.
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [userId]);
+
+  const append = useCallback((...next: Entry[]) => setEntries((current) => [...current, ...next]), []);
+
+  const voice = useVoiceIO({
+    token,
+    onError: (message) => {
+      setError(message);
+      if (message) setVoiceTurn(false);
+    },
+    onTranscript: (heard) => {
+      setVoiceTurn(true);
+      return sendTurn(heard);
+    },
+  });
+
+  // Primer ingreso del día: ATARIA dice el resumen en voz alta (una vez).
+  const speak = voice.speak;
+  useEffect(() => {
+    if (!firstToday || !summary || greetedRef.current || !voice.status?.voice) return;
+    greetedRef.current = true;
+    void speak(summarySpeech(firstName, summary));
+  }, [firstToday, summary, voice.status?.voice, speak, firstName]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [entries.length, busy]);
+
+  function showTurn(result: SellerAdvisorTurnRecord) {
+    append(
+      { id: newId(), kind: 'text', role: 'assistant', text: result.reply },
+      ...result.cards.map((card) => ({ id: newId(), kind: 'card' as const, card })),
+      ...(result.suggestions?.length ? [{ id: newId(), kind: 'suggestions' as const, items: result.suggestions }] : []),
+    );
+    void voice.speak(result.reply);
+  }
+
+  async function sendTurn(userText: string) {
+    const trimmed = userText.trim();
+    if (!trimmed || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    const history = [...entriesRef.current, { id: newId(), kind: 'text' as const, role: 'user' as const, text: trimmed }];
+    setEntries(history);
+    setBusy(true);
+    try {
+      let result: SellerAdvisorTurnRecord;
+      if (mockRef.current) {
+        // Una pausa corta, como si pensara: así se ve el estado "pensando".
+        await new Promise((resolve) => window.setTimeout(resolve, 900));
+        result = mockSellerTurn(trimmed, dataRef.current, firstName);
+      } else {
+        try {
+          result = await atarApi.sellerAdvisorTurn(
+            {
+              messages: history
+                .filter((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text')
+                .slice(-40)
+                .map((entry) => ({ role: entry.role, text: entry.text })),
+            },
+            token,
+          );
+        } catch (caught) {
+          if (!(caught instanceof ApiError) || caught.status !== 404) throw caught;
+          mockRef.current = true;
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+          result = mockSellerTurn(trimmed, dataRef.current, firstName);
+        }
+      }
+      showTurn(result);
+    } catch (caught) {
+      setError(caught instanceof Error && caught.message ? caught.message : 'No pude responder. Probá de nuevo.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function sendText(value = text) {
+    if (!value.trim() || busy) return;
+    setVoiceTurn(false);
+    setText('');
+    void sendTurn(value);
+  }
+
+  function reset() {
+    voice.stopSpeaking();
+    setEntries([]);
+    setError(null);
+  }
+
+  const started = entries.length > 0;
+  const working = busy || voice.transcribing;
+  const voiceStage = voice.recording || voice.transcribing || voice.speaking || voice.preparingSpeech || (voiceTurn && busy);
+  const lastReply = [...entries].reverse().find((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text' && entry.role === 'assistant')?.text ?? '';
+  const mood: AtariaMood = voice.recording
+    ? 'listening'
+    : voice.speaking
+      ? 'speaking'
+      : working || voice.preparingSpeech
+        ? 'thinking'
+        : error
+          ? 'error'
+          : 'idle';
+  const lastSuggestionsId = [...entries].reverse().find((entry) => entry.kind === 'suggestions')?.id;
+
+  return (
+    <div className="relative isolate h-full overflow-y-auto bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),linear-gradient(180deg,var(--brand-wash-from)_0%,var(--brand-wash-to)_100%)]">
+      {!started ? <HomeWaves tone={tone} /> : null}
+      <div className="relative mx-auto flex min-h-full w-full max-w-[1180px] flex-col px-4 pt-4 lg:px-6">
+        {/* Encabezado */}
+        <div className={`flex items-center gap-3 ${started ? 'justify-between' : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
+          {started ? (
+            <span className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-800">
+              <AtariaCharacter className="w-11" getLevel={voice.getLevel} mood={mood} tone={tone} />
+              <span className="hidden sm:inline">ATARIA · tu asistente de ventas</span>
+              <span className="sm:hidden">ATARIA</span>
+            </span>
+          ) : null}
+          <span className="flex items-center gap-1">
+            {voice.status?.voice ? (
+              <button
+                aria-pressed={voice.voiceOn}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-slate-600 hover:bg-white/80"
+                onClick={voice.toggleVoice}
+                type="button"
+              >
+                <Icon className="h-4 w-4" name={voice.voiceOn ? 'speaker' : 'mute'} />
+                <span className="hidden sm:inline">{voice.voiceOn ? 'Voz activada' : 'Voz apagada'}</span>
+              </button>
+            ) : null}
+            {started ? (
+              <button className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[14px] font-medium text-slate-600 hover:bg-white/80" onClick={reset} type="button">
+                <Icon className="h-4 w-4" name="plus" />
+                <span className="hidden sm:inline">Nueva conversación</span>
+                <span className="sm:hidden">Nueva</span>
+              </button>
+            ) : null}
+          </span>
+        </div>
+
+        <div aria-live="polite" className={`flex-1 ${started ? 'py-6' : 'pb-4 pt-1 sm:py-6'}`}>
+          {!started ? (
+            <div className="mx-auto flex max-w-[1080px] flex-col items-center text-center">
+              <AtarBrand tone={tone} />
+              <h1 className="mt-2.5 text-[28px] font-extrabold leading-[1.08] tracking-[-0.035em] text-slate-950 sm:mt-5 sm:text-[44px] sm:[@media(max-height:960px)]:mt-3 sm:[@media(max-height:960px)]:text-[38px]">
+                {firstName ? `${firstName}, ¿qué necesitás ` : '¿Qué necesitás '}
+                <span className="text-indigo-600">hacer?</span>
+              </h1>
+              <p className="mt-2 max-w-[920px] text-[14.5px] leading-relaxed text-slate-600 sm:text-[16px]">
+                Contale a ATARIA qué necesitás y te ayuda a responder solicitudes, armar cotizaciones y seguir a tus clientes.
+              </p>
+
+              <div className="mt-5 flex w-full justify-center sm:mt-7 [@media(max-height:960px)]:mt-4">
+                <AtariaShowcase
+                  badge={summary ? (firstToday ? 'Tu resumen del día' : 'Resumen de hoy') : 'Qué hace por vos'}
+                  getLevel={voice.getLevel}
+                  items={
+                    summary
+                      ? [
+                          { value: summary.newRequests, text: summary.newRequests === 1 ? 'solicitud nueva' : 'solicitudes nuevas', short: 'Solicitudes', onClick: () => sendText('¿Qué solicitudes nuevas tengo?') },
+                          { value: summary.unreadMessages, text: summary.unreadMessages === 1 ? 'mensaje sin leer' : 'mensajes sin leer', short: 'Mensajes', onClick: () => sendText('Mensajes sin leer') },
+                          { value: summary.quotesToFollow, text: summary.quotesToFollow === 1 ? 'cotización para seguir' : 'cotizaciones para seguir', short: 'Cotizaciones', onClick: () => sendText('Cotizaciones para seguir') },
+                          { value: summary.ordersToUpdate, text: summary.ordersToUpdate === 1 ? 'pedido para actualizar' : 'pedidos para actualizar', short: 'Pedidos', onClick: () => sendText('¿Qué pedidos tengo que actualizar?') },
+                        ]
+                      : [
+                          { text: 'Te muestra las solicitudes nuevas' },
+                          { text: 'Te sugiere respuestas para tus clientes' },
+                          { text: 'Te arma borradores de cotización' },
+                          { text: 'Te avisa qué pedidos actualizar' },
+                        ]
+                  }
+                  mood={mood}
+                  subtitle="Tu asistente inteligente de ventas industriales"
+                  tone={tone}
+                  tour="sales-summary"
+                />
+              </div>
+
+              <div className="mt-5 grid w-full max-w-[1065px] gap-3 sm:mt-7 sm:grid-cols-2 sm:gap-4 [@media(max-height:960px)]:mt-4" data-tour="advisor-start">
+                <ProfileTalkCard
+                  disabled={!voice.canDictate || working}
+                  icon={<Icon className="h-7 w-7 sm:h-9 sm:w-9" name="mic" />}
+                  onClick={() => void voice.startRecording()}
+                  text="Decile qué necesitás, como en un audio"
+                  title="Hablar con ATARIA"
+                  tone={tone}
+                />
+                <ProfileWriteCard
+                  icon={<Icon className="h-7 w-7 sm:h-9 sm:w-9" name="pencil" />}
+                  onClick={() => inputRef.current?.focus()}
+                  text="Una cotización, un mensaje o un pedido"
+                  title="Escribir lo que necesito"
+                  tone={tone}
+                />
+              </div>
+
+              <div className="mt-6 flex w-full justify-center [@media(max-height:960px)]:mt-4">
+                <ExampleCards disabled={working} examples={SELLER_EXAMPLES} onPick={(value) => sendText(value)} tone={tone} />
+              </div>
+              <Link className="mt-4 hidden text-[14px] font-semibold text-slate-500 hover:text-indigo-700 sm:inline" href={`${BASE}/panel`}>
+                Ver el panel completo →
+              </Link>
+            </div>
+          ) : (
+            <div className="mx-auto w-full max-w-[860px] space-y-4">
+              {entries.map((entry) =>
+                entry.kind === 'text' ? (
+                  <Bubble from={entry.role} key={entry.id} text={entry.text} />
+                ) : entry.kind === 'suggestions' ? (
+                  entry.id === lastSuggestionsId && !busy ? (
+                    <div className="flex flex-wrap gap-2 pl-0 sm:pl-[52px]" key={entry.id}>
+                      {entry.items.map((item) => (
+                        <button
+                          className="rounded-full border border-indigo-200 bg-white px-3.5 py-1.5 text-[13.5px] font-semibold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-50"
+                          key={item}
+                          onClick={() => sendText(item)}
+                          type="button"
+                        >
+                          {item}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null
+                ) : (
+                  <div className="pl-0 sm:pl-[52px]" key={entry.id}>
+                    <CardView card={entry.card} firstName={firstName} onAsk={sendText} />
+                  </div>
+                ),
+              )}
+              {busy && !voiceStage ? (
+                <div className="flex items-center gap-2.5 text-[13.5px] text-slate-500">
+                  <AtariaCharacter className="w-14" mood="thinking" tone={tone} />
+                  <span>
+                    Pensando<span className="animate-pulse">…</span>
+                  </span>
+                </div>
+              ) : null}
+              <div ref={endRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Barra para hablar o escribir */}
+        <div className={`sticky bottom-0 z-20 -mx-4 px-4 pb-3 pt-4 lg:-mx-6 lg:px-6 lg:pb-5 ${started ? 'bg-gradient-to-t from-[var(--brand-wash-to)] via-[var(--brand-wash-to)]/85 to-transparent' : ''}`}>
+          <div className="mx-auto w-full max-w-[1150px]">
+            {error ? <p className="mb-2 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13.5px] text-rose-700">{error}</p> : null}
+            {voiceStage ? (
+              <VoiceStage
+                tone={tone}
+                getLevel={voice.getLevel}
+                lastReply={lastReply}
+                mood={mood}
+                onCancel={() => voice.stopRecording(true)}
+                onDone={() => voice.stopRecording()}
+                onSilence={() => {
+                  voice.stopSpeaking();
+                  setVoiceTurn(false);
+                }}
+                seconds={voice.seconds}
+                showCharacter={started}
+                transcribing={voice.transcribing}
+              />
+            ) : (
+              <div className="flex items-end gap-2 rounded-[20px] border border-slate-200 bg-white p-2 pl-3 shadow-[0_14px_40px_-18px_rgba(15,23,42,0.35)] focus-within:border-indigo-500 focus-within:ring-4 focus-within:ring-indigo-500/10">
+                <span className="hidden h-12 w-8 shrink-0 items-center justify-center text-slate-400 sm:flex">
+                  <Icon name="chat" />
+                </span>
+                <textarea
+                  className="max-h-36 min-h-[48px] flex-1 resize-none bg-transparent px-1 py-3 text-[16px] outline-none placeholder:text-slate-400 composer-field"
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      sendText();
+                    }
+                  }}
+                  placeholder={started ? 'Escribile a ATARIA…' : narrow ? '¿Qué necesitás?' : '¿Qué necesitás? Contale a ATARIA…'}
+                  ref={inputRef}
+                  rows={1}
+                  value={text}
+                />
+                {voice.canDictate ? (
+                  <button
+                    aria-label="Hablar con ATARIA"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] border border-slate-200 bg-indigo-50 text-indigo-700 transition hover:border-indigo-300 disabled:opacity-50"
+                    disabled={working}
+                    onClick={() => void voice.startRecording()}
+                    type="button"
+                  >
+                    <Icon className="h-6 w-6" name="mic" />
+                  </button>
+                ) : null}
+                <button
+                  aria-label="Enviar"
+                  className="flex h-12 w-[60px] shrink-0 items-center justify-center rounded-[14px] bg-indigo-600 text-white shadow-[0_8px_20px_-6px_rgb(var(--accent-rgb)/0.6)] transition hover:bg-indigo-700 disabled:cursor-not-allowed"
+                  disabled={working || !text.trim()}
+                  onClick={() => sendText()}
+                  type="button"
+                >
+                  <svg aria-hidden="true" className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" />
+                  </svg>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Bubble({ from, text }: { from: 'user' | 'assistant'; text: string }) {
+  if (from === 'user') {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] whitespace-pre-line rounded-2xl rounded-tr-md bg-indigo-600 px-4 py-2.5 text-[14.5px] leading-relaxed text-white">{text}</div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-3">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img alt="ATARIA" className="h-10 w-10 shrink-0 object-contain" src="/botatar.png?v=3" />
+      <div className="max-w-[85%] whitespace-pre-line rounded-2xl rounded-tl-md bg-white px-4 py-2.5 text-[14.5px] leading-relaxed text-slate-800 shadow-sm ring-1 ring-slate-200">{text}</div>
+    </div>
+  );
+}
+
+const cardBox = 'rounded-2xl border border-slate-200 bg-white shadow-[0_10px_30px_-20px_rgba(15,23,42,0.35)]';
+
+/** Resumen del día: números que se tocan para preguntarle a ATARIA, y tareas. */
+function SummaryCard({
+  summary,
+  firstName,
+  firstToday,
+  onAsk,
+  className = '',
+  tour,
+}: {
+  tour?: string;
+  summary: SellerDailySummaryRecord;
+  firstName: string;
+  firstToday: boolean;
+  onAsk: (question: string) => void;
+  className?: string;
+}) {
+  const stats = [
+    { value: summary.newRequests, label: 'Solicitudes nuevas', short: 'Solicitudes', ask: '¿Qué solicitudes nuevas tengo?', icon: 'file' as const },
+    { value: summary.unreadMessages, label: 'Mensajes sin leer', short: 'Mensajes', ask: 'Mensajes sin leer', icon: 'chat' as const },
+    { value: summary.quotesToFollow, label: 'Cotizaciones para seguir', short: 'Cotizaciones', ask: 'Cotizaciones para seguir', icon: 'tag' as const },
+    { value: summary.ordersToUpdate, label: 'Pedidos para actualizar', short: 'Pedidos', ask: '¿Qué pedidos tengo que actualizar?', icon: 'box' as const },
+  ];
+  return (
+    <section className={`${cardBox} p-3 text-left sm:p-5 ${className}`} data-tour={tour}>
+      <div className="flex items-start gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img alt="" className="h-8 w-8 shrink-0 object-contain sm:h-10 sm:w-10" src="/botatar.png?v=3" />
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase sm:text-[12px] tracking-[0.12em] text-indigo-600">{firstToday ? 'Tu resumen del día' : 'Resumen de hoy'}</p>
+          <p className="mt-0.5 text-[13.5px] leading-snug text-slate-800 sm:text-[15px]">{summarySpeech(firstName, summary)}</p>
+        </div>
+      </div>
+      <div className="mt-3 grid grid-cols-4 gap-1.5 sm:mt-4 sm:grid-cols-2 sm:gap-2.5 lg:grid-cols-4">
+        {stats.map((stat) => (
+          <button
+            className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2 text-center transition sm:flex-row sm:gap-3 sm:px-3.5 sm:py-3 sm:text-left hover:border-indigo-300 hover:bg-indigo-50 ${stat.value ? 'border-indigo-200 bg-indigo-50/60' : 'border-slate-200 bg-white'}`}
+            key={stat.label}
+            onClick={() => onAsk(stat.ask)}
+            type="button"
+          >
+            <span className={`hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg sm:flex ${stat.value ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              <Icon className="h-[18px] w-[18px]" name={stat.icon} />
+            </span>
+            <span className="min-w-0">
+              <span className={`block text-[20px] font-extrabold leading-none sm:text-[22px] ${stat.value ? 'text-indigo-700 sm:text-slate-950' : 'text-slate-950'}`}>{stat.value}</span>
+              <span className="mt-1 block text-[11px] leading-tight text-slate-600 sm:hidden">{stat.short}</span>
+              <span className="mt-1 hidden text-[12.5px] leading-tight text-slate-600 sm:block">{stat.label}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {summary.tasks.length ? (
+        <ul className="mt-3 hidden divide-y divide-slate-100 rounded-xl border border-slate-200 sm:block">
+          {summary.tasks.slice(0, 4).map((task) => (
+            <li key={task.id}>
+              <Link className="flex items-center gap-3 px-3.5 py-2.5 transition hover:bg-slate-50" href={task.href}>
+                <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-500" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-semibold text-slate-900">{task.title}</span>
+                  {task.detail ? <span className="block truncate text-[12.5px] text-slate-500">{task.detail}</span> : null}
+                </span>
+                <span className="text-indigo-600">
+                  <Icon className="h-4 w-4" name="arrow" />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function shortDate(value?: string | null) {
+  return value ? new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short' }).format(new Date(value)) : '';
+}
+
+const QUOTE_STATUS: Record<string, { label: string; className: string }> = {
+  SUBMITTED: { label: 'Esperando respuesta', className: 'bg-amber-50 text-amber-700' },
+  AWARDED: { label: 'Aceptada', className: 'bg-emerald-50 text-emerald-700' },
+  REJECTED: { label: 'Rechazada', className: 'bg-rose-50 text-rose-700' },
+  DRAFT: { label: 'Borrador', className: 'bg-slate-100 text-slate-600' },
+  WITHDRAWN: { label: 'Retirada', className: 'bg-slate-100 text-slate-600' },
+};
+
+function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; firstName: string; onAsk: (question: string) => void }) {
+  if (card.kind === 'summary') {
+    return <SummaryCard firstName={firstName} firstToday={false} onAsk={onAsk} summary={card.summary} />;
+  }
+  if (card.kind === 'requests') {
+    return (
+      <ul className={`${cardBox} divide-y divide-slate-100`}>
+        {card.items.map((item) => (
+          <li className="flex flex-wrap items-center gap-3 px-4 py-3" key={item.id}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <Icon name="file" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14.5px] font-semibold text-slate-900">{item.title}</span>
+              <span className="block truncate text-[12.5px] text-slate-500">
+                {[item.buyerCompanyName, item.city, item.quantity, shortDate(item.createdAt)].filter(Boolean).join(' · ')}
+              </span>
+            </span>
+            {item.quoted ? <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[12px] font-semibold text-slate-600">Ya cotizada</span> : null}
+            <span className="flex gap-2">
+              {!item.quoted ? (
+                <button
+                  className="h-9 rounded-xl border border-slate-200 px-3 text-[13px] font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={() => onAsk(`Armá una cotización para ${item.title}`)}
+                  type="button"
+                >
+                  Armar borrador
+                </button>
+              ) : null}
+              <Link className="inline-flex h-9 items-center rounded-xl bg-indigo-600 px-3.5 text-[13px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${item.id}`}>
+                <span className="text-white">{item.quoted ? 'Ver' : 'Cotizar'}</span>
+              </Link>
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (card.kind === 'conversations') {
+    return (
+      <ul className="space-y-2.5">
+        {card.items.map((item) => (
+          <li className={`${cardBox} p-4`} key={item.id}>
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-900 text-[12px] font-bold text-white">
+                {item.buyerCompanyName.slice(0, 2).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-[14.5px] font-semibold text-slate-900">{item.buyerCompanyName}</span>
+                  {item.unreadCount ? (
+                    <span className="rounded-full bg-indigo-600 px-1.5 text-[11px] font-bold text-white">{item.unreadCount}</span>
+                  ) : null}
+                </span>
+                <span className="block truncate text-[12.5px] text-slate-500">{item.contextTitle}</span>
+                {item.lastMessage ? <span className="mt-1 block text-[13.5px] text-slate-700">«{item.lastMessage}»</span> : null}
+              </span>
+            </div>
+            {item.suggestedReply ? (
+              <div className="mt-3 rounded-xl bg-indigo-50 p-3">
+                <p className="text-[12px] font-bold text-indigo-700">Respuesta sugerida por ATARIA</p>
+                <p className="mt-1 text-[13.5px] leading-snug text-slate-800">{item.suggestedReply}</p>
+              </div>
+            ) : null}
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              {item.suggestedReply ? (
+                <button
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-[13px] font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={() => void navigator.clipboard?.writeText(item.suggestedReply ?? '').catch(() => undefined)}
+                  type="button"
+                >
+                  <Icon className="h-4 w-4" name="copy" />
+                  Copiar respuesta
+                </button>
+              ) : null}
+              <Link className="inline-flex h-9 items-center rounded-xl bg-indigo-600 px-3.5 text-[13px] font-semibold hover:bg-indigo-700" href={`${BASE}/mensajes?c=${item.id}`}>
+                <span className="text-white">Abrir chat</span>
+              </Link>
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (card.kind === 'quotes') {
+    return (
+      <ul className={`${cardBox} divide-y divide-slate-100`}>
+        {card.items.map((item) => {
+          const status = QUOTE_STATUS[item.status] ?? QUOTE_STATUS.DRAFT;
+          return (
+            <li key={item.id}>
+              <Link className="flex flex-wrap items-center gap-3 px-4 py-3 transition hover:bg-slate-50" href={`${BASE}/solicitudes/${item.requestId}`}>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <Icon name="tag" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14.5px] font-semibold text-slate-900">{item.title}</span>
+                  <span className="block truncate text-[12.5px] text-slate-500">
+                    {[item.buyerCompanyName, item.totalLabel, item.validUntil ? `vence ${shortDate(item.validUntil)}` : null].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                <span className={`rounded-full px-2.5 py-1 text-[12px] font-semibold ${status.className}`}>{status.label}</span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  if (card.kind === 'quote_draft') {
+    return <QuoteDraftCard draft={card.draft} />;
+  }
+  return (
+    <ul className={`${cardBox} divide-y divide-slate-100`}>
+      {card.items.map((client) => (
+        <li key={client.id}>
+          <Link className="flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50" href={`${BASE}/clientes`}>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-[12px] font-bold text-indigo-700">
+              {client.name.slice(0, 2).toUpperCase()}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14.5px] font-semibold text-slate-900">{client.name}</span>
+              <span className="block truncate text-[12.5px] text-slate-500">
+                {[client.city, client.openRequests ? `${client.openRequests} solicitud${client.openRequests === 1 ? '' : 'es'} abierta${client.openRequests === 1 ? '' : 's'}` : null, client.lastContactAt ? `último contacto ${shortDate(client.lastContactAt)}` : null]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </span>
+            <span className="text-indigo-600">
+              <Icon className="h-4 w-4" name="arrow" />
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Borrador de cotización: el vendedor completa precio y plazo y la termina en la solicitud. */
+function QuoteDraftCard({ draft }: { draft: SellerQuoteDraftRecord }) {
+  const [prices, setPrices] = useState<string[]>(() => draft.lines.map((line) => (line.unitPrice ? String(line.unitPrice) : '')));
+  const [leadTime, setLeadTime] = useState(draft.leadTimeDays ? String(draft.leadTimeDays) : '');
+  return (
+    <div className={`${cardBox} p-4`}>
+      <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-indigo-600">Borrador de cotización</p>
+      <p className="mt-1 text-[16px] font-bold text-slate-950">{draft.title}</p>
+      <p className="text-[13px] text-slate-500">Para {draft.buyerCompanyName}</p>
+      <div className="mt-3 space-y-2">
+        {draft.lines.map((line, index) => (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-50 px-3 py-2.5" key={`${line.product}-${index}`}>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14px] font-semibold text-slate-900">{line.product}</span>
+              <span className="block text-[12.5px] text-slate-500">{line.quantity}</span>
+            </span>
+            <label className="flex items-center gap-2 text-[12.5px] text-slate-600">
+              Precio unitario
+              <input
+                className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
+                inputMode="decimal"
+                onChange={(event) => setPrices((current) => current.map((value, i) => (i === index ? event.target.value : value)))}
+                placeholder={line.currency}
+                value={prices[index] ?? ''}
+              />
+            </label>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <label className="flex items-center gap-2 text-[13px] text-slate-600">
+          Plazo de entrega
+          <input
+            className="h-9 w-20 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
+            inputMode="numeric"
+            onChange={(event) => setLeadTime(event.target.value)}
+            placeholder="días"
+            value={leadTime}
+          />
+          días
+        </label>
+        <Link className="inline-flex h-10 items-center rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${draft.requestId}`}>
+          <span className="text-white">Revisar y enviar</span>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/** Panel de voz sobre la barra de escribir (igual al del comprador, en los colores de ventas). */
+function VoiceStage({
+  tone,
+  mood,
+  getLevel,
+  seconds,
+  transcribing,
+  lastReply,
+  showCharacter,
+  onCancel,
+  onDone,
+  onSilence,
+}: {
+  tone: AtariaTone;
+  mood: AtariaMood;
+  getLevel: () => number | null;
+  seconds: number;
+  transcribing: boolean;
+  lastReply: string;
+  showCharacter: boolean;
+  onCancel: () => void;
+  onDone: () => void;
+  onSilence: () => void;
+}) {
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const text =
+    mood === 'listening'
+      ? { title: 'Te escucho…', detail: 'Decime qué necesitás. Cuando termines, tocá «Listo».' }
+      : mood === 'speaking'
+        ? { title: 'ATARIA te está respondiendo', detail: lastReply }
+        : { title: 'Pensando…', detail: transcribing ? 'Estoy entendiendo tu audio.' : 'Estoy buscando lo que me pediste.' };
+  return (
+    <div className="relative flex flex-wrap items-center gap-x-4 gap-y-3 overflow-hidden rounded-[22px] border border-slate-200 bg-white p-3 pr-4 shadow-[0_18px_44px_-20px_rgb(var(--accent-rgb)/0.45)] sm:flex-nowrap sm:gap-6 sm:p-4 sm:pr-5">
+      {showCharacter ? <AtariaCharacter className="-my-1 w-[72px] sm:w-[104px]" getLevel={getLevel} mood={mood} tone={tone} /> : null}
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 text-[17px] font-bold leading-tight text-slate-950 sm:text-[20px]">
+          {mood === 'listening' ? <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-rose-500" /> : null}
+          {text.title}
+          {mood === 'listening' ? <span className="whitespace-nowrap text-[14px] font-semibold tabular-nums text-rose-600">{time}</span> : null}
+        </p>
+        <p className="mt-1 line-clamp-2 text-[14px] leading-snug text-slate-600 sm:text-[15px]">{text.detail}</p>
+      </div>
+      {mood === 'listening' ? (
+        <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
+          <button className="h-11 rounded-xl px-3 text-[14px] font-semibold text-slate-600 hover:bg-slate-50" onClick={onCancel} type="button">
+            Cancelar
+          </button>
+          <button className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 text-[14.5px] font-semibold text-white hover:bg-indigo-700 sm:flex-none" onClick={onDone} type="button">
+            <Icon className="h-4 w-4" name="stop" />
+            Listo
+          </button>
+        </div>
+      ) : mood === 'speaking' ? (
+        <button className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-[14.5px] font-semibold text-slate-800 hover:bg-slate-50 sm:w-auto" onClick={onSilence} type="button">
+          <Icon className="h-4 w-4" name="mute" />
+          Silenciar
+        </button>
+      ) : null}
+    </div>
+  );
+}
+

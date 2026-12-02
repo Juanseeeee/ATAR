@@ -72,7 +72,6 @@ export const TOURS: Tour[] = [
       },
       {
         route: B,
-        target: ['advisor-examples'],
         title: 'Te muestro los mejores proveedores',
         body: 'Con lo que me pidas te ofrezco ver los proveedores más cercanos, los de mejor precio o los mejor calificados. Elegís uno y le mandás tu pedido al vendedor.',
       },
@@ -150,9 +149,9 @@ export const TOURS: Tour[] = [
     steps: [
       {
         route: B,
-        target: ['buyer-cta'],
+        target: ['buyer-cta', 'nav-solicitudes'],
         title: 'Empezá desde cualquier pantalla',
-        body: 'El botón de solicitar cotización te lleva al formulario. Lo recorremos ahora.',
+        body: 'Podés armar una solicitud de cotización cuando quieras, desde Mis solicitudes. Lo recorremos ahora.',
       },
       {
         route: `${B}/solicitudes/nueva`,
@@ -454,36 +453,36 @@ export const TOURS: Tour[] = [
       },
       {
         route: S,
+        target: ['sales-summary'],
+        title: 'Tu resumen del día',
+        body: 'Cada mañana te cuento qué solicitudes nuevas llegaron, qué mensajes tenés sin leer y qué cotizaciones y pedidos conviene mover. Tocá un número y te lo muestro.',
+      },
+      {
+        route: S,
+        target: ['advisor-start'],
+        title: 'Pedime lo que necesites',
+        body: 'Hablame o escribime: te muestro solicitudes, te propongo respuestas para tus clientes y te armo el borrador de una cotización.',
+      },
+      {
+        route: `${S}/panel`,
         target: ['sales-tasks'],
-        title: 'Tus tareas de hoy',
-        body: 'Solicitudes nuevas por cotizar, clientes que esperan respuesta y cotizaciones que quedaron sin contestar. Cada fila te lleva a resolverla.',
+        title: 'Tu panel completo',
+        body: 'Tareas, actividad, mensajes y oportunidades siguen estando acá, en Panel (dentro de CRM).',
       },
       {
-        route: S,
-        target: ['sales-activity'],
-        title: 'Cómo viene tu actividad',
-        body: 'Oportunidades activas, cotizaciones enviadas, pedidos en curso y ventas cerradas en los últimos 30 días.',
-      },
-      {
-        route: S,
-        target: ['sales-opportunities'],
-        title: 'Oportunidades recientes',
-        body: 'Las últimas solicitudes de compradores que podés cotizar, con cantidad, ubicación y estado.',
-      },
-      {
-        route: S,
+        route: `${S}/panel`,
         target: ['nav-solicitudes'],
         title: 'Solicitudes',
         body: 'Acá llega todo lo que los compradores piden. El número indica cuántas tenés abiertas.',
       },
       {
-        route: S,
+        route: `${S}/panel`,
         target: ['nav-cotizaciones', 'nav-more'],
         title: 'Cotizaciones',
         body: 'El seguimiento de tus propuestas: las que faltan responder, las enviadas y las aceptadas. En el celular está dentro de "Más".',
       },
       {
-        route: S,
+        route: `${S}/panel`,
         target: ['assistant-fab'],
         title: 'Acá me encontrás',
         body: 'Quedo escondida en este borde. Tocame cuando quieras ver los tutoriales o repetir un recorrido.',

@@ -4,6 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import HomeCategories from '@/components/home/home-categories';
 import { useRegion } from '@/components/region/region-provider';
 import PublicAtariaChat from '@/components/marketing/public-ataria-chat';
 import SupplierShowcaseCard from '@/components/marketing/supplier-showcase-card';
@@ -11,7 +12,7 @@ import { HeroLead, HeroSearch, HeroSuggestions, HeroTitle } from '@/components/m
 import Reveal from '@/components/ui/reveal';
 import { atarApi, type RequestCatalogCategoryRecord, type SupplierDirectoryRecord } from '@/lib/atar-api';
 import { isCategoryHidden } from '@/lib/hidden-categories';
-import { categorySearchTerms, type CountryCode } from '@/lib/regional-terms';
+import { categorySearchTerms, type CountryCode, type HomeCardKey } from '@/lib/regional-terms';
 
 type ProductCategory = {
   id: string;
@@ -276,6 +277,32 @@ function familyMatches(family: ProductFamily, query: string) {
   ).includes(needle);
 }
 
+/**
+ * Qué familias (y, si hace falta, qué categorías) cubre cada tarjeta del
+ * inicio: el buscador las filtra con eso y cada una abre la solicitud con su
+ * categoría preseleccionada.
+ */
+const CARD_SCOPE: Record<HomeCardKey, { families: string[]; categories?: string[]; request?: string }> = {
+  telas: { families: ['telas'], request: 'Telas Tubulares' },
+  sacos: { families: ['envases'], categories: ['Sacos', 'Bolsas PP'], request: 'Bolsas PP' },
+  maquinaria: { families: ['maquinaria'], request: 'Maquinarias' },
+  bigbags: { families: ['envases'], categories: ['Big Bags'], request: 'Big Bags' },
+  insumos: { families: ['hilos', 'materias', 'impresion'] },
+};
+
+function cardMatches(key: HomeCardKey, query: string) {
+  if (!query.trim()) return true;
+  const scope = CARD_SCOPE[key];
+  return FAMILIES.filter((family) => scope.families.includes(family.id)).some((family) =>
+    familyMatches(
+      scope.categories
+        ? { ...family, items: family.items.filter((item) => scope.categories?.includes(item.category)), keywords: [] }
+        : family,
+      query,
+    ),
+  );
+}
+
 // globals.css fija `a { color: inherit }` fuera de las capas de Tailwind: en
 // los <Link> el color del texto va en un <span> hijo.
 const primaryCta =
@@ -351,8 +378,8 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
     };
   }, []);
 
-  const visibleFamilies = useMemo(() => FAMILIES.filter((family) => familyMatches(family, search)), [search]);
-  const featuredSuppliers = suppliers.slice(0, 5);
+  const hasCards = useMemo(() => (Object.keys(CARD_SCOPE) as HomeCardKey[]).some((key) => cardMatches(key, search)), [search]);
+  const featuredSuppliers = suppliers.slice(0, 6);
 
   const supplierLabel = supplierCount === null ? '1200+' : `${supplierCount}+`;
 
@@ -420,7 +447,7 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
           <Reveal className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h2 className="text-3xl font-bold tracking-[-0.03em] text-slate-950 sm:text-[2.4rem]">
-                Explorá por familias de productos.
+                Explorá por categorías de productos.
               </h2>
             </div>
             <button className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-[#1f5bff]" onClick={showAllFamilies} type="button">
@@ -429,17 +456,11 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
             </button>
           </Reveal>
 
-          {visibleFamilies.length === 0 ? (
-            <div className="mt-10 rounded-[14px] border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center text-sm text-slate-500">
-              No hay familias que coincidan con “{search}”.
-            </div>
+          {hasCards ? (
+            <HomeCategories hrefFor={(key) => newRequestHref(CARD_SCOPE[key].request)} visible={(key) => cardMatches(key, search)} />
           ) : (
-            <div className="mt-10 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5">
-              {visibleFamilies.map((family, index) => (
-                <Reveal key={family.id} className="h-full" delay={index * 70}>
-                  <FamilyCard family={family} />
-                </Reveal>
-              ))}
+            <div className="mt-10 rounded-[14px] border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center text-sm text-slate-500">
+              No hay categorías que coincidan con “{search}”.
             </div>
           )}
         </div>
@@ -488,8 +509,8 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
           </Reveal>
 
           {!suppliersLoaded ? (
-            <div className="mt-10 grid gap-5 lg:grid-cols-2 lg:gap-6">
-              {Array.from({ length: 2 }).map((_, index) => (
+            <div className="mt-10 grid gap-5 md:grid-cols-2 lg:gap-6 xl:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, index) => (
                 <div key={index} className="h-[300px] animate-pulse rounded-[22px] bg-slate-100" />
               ))}
             </div>
@@ -498,7 +519,7 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
               Pronto vas a ver acá a las empresas de la red.
             </div>
           ) : (
-            <div className="mt-10 grid gap-5 lg:grid-cols-2 lg:gap-6">
+            <div className="mt-10 grid gap-5 md:grid-cols-2 lg:gap-6 xl:grid-cols-3">
               {featuredSuppliers.map((supplier, index) => (
                 <Reveal key={supplier.id} className="h-full min-w-0" delay={index * 70}>
                   <SupplierShowcaseCard supplier={supplier} />
@@ -534,49 +555,7 @@ function ProductosContent({ initialQuery }: { initialQuery: string }) {
 
 /* Subcomponentes ---------------------------------------------------------- */
 
-/** Ilustraciones de cada familia: el mismo estilo de íconos que las tarjetas del inicio. */
-const FAMILY_ILLUSTRATIONS: Record<string, string> = {
-  envases: '/categorias/cat5-bigbags.png',
-  telas: '/categorias/cat5-telas.png',
-  hilos: '/categorias/ico-hilos.png',
-  materias: '/categorias/ico-polimeros.png',
-  impresion: '/categorias/ico-tintas.png',
-  maquinaria: '/categorias/cat5-maquinaria.png',
-};
 
-function FamilyCard({ family }: { family: ProductFamily }) {
-  const { categoryName, region } = useRegion();
-  return (
-    <div className="group flex h-full flex-col rounded-[22px] border border-[#e3e8f4] bg-[linear-gradient(180deg,#f8faff_0%,#eff3fc_100%)] p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition duration-300 hover:-translate-y-1 hover:border-[#c9d5f5] hover:shadow-[0_18px_40px_rgba(24,71,255,0.10)] sm:p-5">
-      <div className="relative aspect-[5/4]">
-        <Image
-          alt={family.title}
-          className="object-contain transition duration-500 group-hover:scale-105"
-          fill
-          sizes="(min-width:1280px) 14vw, (min-width:1024px) 28vw, 45vw"
-          src={FAMILY_ILLUSTRATIONS[family.id] ?? family.image}
-        />
-      </div>
-      <h3 className="mt-4 text-[17px] font-bold leading-tight tracking-[-0.02em] text-[#0b1533] sm:text-[19px]">{family.title}</h3>
-      <ul className="mt-3 space-y-1.5">
-        {family.items.map((item) => (
-          <li key={item.label}>
-            <Link className="text-[13px] transition hover:underline sm:text-[14px]" href={newRequestHref(item.category)}>
-              <span className="text-slate-500 hover:text-[#1f5bff]">{(region && region !== 'XX' && item.byCountry?.[region]) || categoryName(item.label)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      <Link
-        aria-label={`Solicitar cotización de ${family.title}`}
-        className="mt-auto flex h-9 w-9 shrink-0 items-center justify-center self-end rounded-full border border-[#e3e8f4] bg-white text-[#1f3fd6] shadow-[0_2px_6px_rgba(15,23,42,0.06)] transition hover:border-[#1f5bff] group-hover:translate-x-0.5"
-        href={newRequestHref(family.items[0]?.category)}
-      >
-        <ArrowIcon />
-      </Link>
-    </div>
-  );
-}
 
 function mapCategory(record: RequestCatalogCategoryRecord): ProductCategory {
   const fallback = FALLBACK_CATEGORIES.find((item) => item.label === record.label);

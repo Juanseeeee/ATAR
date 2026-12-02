@@ -38,7 +38,7 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
     fill: 'none',
   };
   const paths: Record<IconName, React.ReactNode> = {
-    home: <path d="M3 10.5L12 3l9 7.5V21a2 2 0 01-2 2H5a2 2 0 01-2-2V10.5zM9 23V13h6v10" {...p} />,
+    home: <path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17.1l-1.9-4.9-4.9-1.9 4.9-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8zM5.5 3.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5L3.4 5.6l1.5-.6z" {...p} />,
     file: (
       <>
         <path d="M14 2H7a2 2 0 00-2 2v16a2 2 0 002 2h10a2 2 0 002-2V8l-5-6z" {...p} />
@@ -126,11 +126,12 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
 // Estadísticas, Facturación y Mis empresas quedan fuera del menú (las rutas
 // siguen existiendo). Configuración es administración: solo la ve un manager.
 const DRAWER_ITEMS: { label: string; href: string; icon: IconName; managerOnly?: boolean }[] = [
-  { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
+  { label: 'Asistente / Inicio', href: '/dashboard/proveedor', icon: 'home' },
+  { label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
+  { label: 'Panel', href: '/dashboard/proveedor/panel', icon: 'box' },
   { label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
   { label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
   { label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
-  { label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
   { label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
   { label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
   { label: 'Notificaciones', href: '/dashboard/proveedor/notificaciones', icon: 'bell' },
@@ -168,7 +169,7 @@ export default function SupplierBottomNav() {
     href === '/dashboard/proveedor' ? pathname === href : pathname?.startsWith(href);
 
   const tabs: { label: string; href: string; icon: IconName }[] = [
-    { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
+    { label: 'Asistente', href: '/dashboard/proveedor', icon: 'home' },
     { label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
     { label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
   ];
@@ -183,7 +184,7 @@ export default function SupplierBottomNav() {
     <>
       <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-300 bg-white/95 backdrop-blur lg:hidden">
         <div className="mx-auto flex max-w-md items-stretch justify-around px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2">
-          {tabs.slice(0, 2).map((tab) => {
+          {tabs.slice(0, 1).map((tab) => {
             const active = isActive(tab.href);
             return (
               <Link key={tab.href} data-tour={`nav-${tab.href.split('/')[3] ?? 'inicio'}`} href={tab.href} className="flex flex-1 flex-col items-center gap-1 py-1">
@@ -212,7 +213,7 @@ export default function SupplierBottomNav() {
             );
           })()}
 
-          {tabs.slice(2).map((tab) => {
+          {tabs.slice(1).map((tab) => {
             const active = isActive(tab.href);
             return (
               <Link key={tab.href} data-tour={`nav-${tab.href.split('/')[3] ?? 'inicio'}`} href={tab.href} className="flex flex-1 flex-col items-center gap-1 py-1">
