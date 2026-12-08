@@ -128,10 +128,12 @@ export default function AssistantFab() {
     }
   }, []);
 
-  // En los chats y en el inicio del panel de ventas (que ya es ATARIA) sobra.
-  if (pathname?.endsWith('/mensajes') || pathname === '/dashboard/proveedor') {
+  if (pathname?.endsWith('/mensajes')) {
     return null;
   }
+  // En el inicio de ventas (que ya es ATARIA) no se muestra el botón flotante,
+  // que tapaba la barra de escribir; se abre igual desde "Iniciar chat" del menú.
+  const hideTrigger = pathname === '/dashboard/proveedor';
 
   function startTour(tourId: string) {
     if (introVisible) {
@@ -345,7 +347,7 @@ export default function AssistantFab() {
             </form>
           </div>
         </div>
-      ) : (
+      ) : hideTrigger ? null : (
         <>
           {introVisible && !touring ? (
             <div

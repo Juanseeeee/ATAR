@@ -1,7 +1,7 @@
 'use client';
 
 import Image from 'next/image';
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
 
 /**
@@ -426,5 +426,45 @@ function DocsArt({ tone }: { tone: AtariaTone }) {
         </svg>
       </span>
     </span>
+  );
+}
+
+/**
+ * Encaja el contenido en el alto disponible sin scroll: si no entra, lo
+ * achica de manera uniforme (y lo centra). Mide el alto natural del contenido
+ * y el del contenedor cada vez que cambia la pantalla.
+ */
+export function FitToHeight({ children }: { children: ReactNode }) {
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+
+  useEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+    const measure = () => {
+      const available = outer.clientHeight;
+      const natural = inner.offsetHeight;
+      if (!available || !natural) return;
+      setScale(Math.min(1, available / natural));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(outer);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className="relative h-full w-full" ref={outerRef}>
+      <div
+        className="absolute inset-x-0 top-1/2"
+        ref={innerRef}
+        style={{ transform: `translateY(-50%) scale(${scale})`, transformOrigin: 'center center' }}
+      >
+        {children}
+      </div>
+    </div>
   );
 }

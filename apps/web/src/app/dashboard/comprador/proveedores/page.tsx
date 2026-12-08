@@ -2,6 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { atarApi, type CompanyType, type SupplierDirectoryRecord } from '@/lib/atar-api';
 import { loadBuyerFavorites, toggleBuyerFavorite } from '@/lib/dashboard-local';
@@ -36,6 +37,14 @@ function SearchIcon() {
   return (
     <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24">
       <path d="M21 21l-4.3-4.3M11 19a8 8 0 100-16 8 8 0 000 16z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
+function ChatIcon() {
+  return (
+    <svg aria-hidden="true" className="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24">
+      <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
     </svg>
   );
 }
@@ -80,6 +89,23 @@ export default function BuyerProvidersPage() {
   const [suppliers, setSuppliers] = useState<SupplierDirectoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  // Chat directo con la empresa: se abre (o se retoma) en Mensajes.
+  const [openingChat, setOpeningChat] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+
+  async function openChat(supplierId: string) {
+    if (!session?.accessToken || openingChat) return;
+    setOpeningChat(supplierId);
+    setChatError(null);
+    try {
+      const conversation = await atarApi.getOrCreateSupplierInquiry(supplierId, session.accessToken);
+      router.push(`/dashboard/comprador/mensajes?c=${conversation.id}`);
+    } catch (caught) {
+      setChatError(caught instanceof Error && caught.message ? caught.message : 'No pude abrir el chat. Probá de nuevo.');
+      setOpeningChat(null);
+    }
+  }
 
   useEffect(() => {
     if (!session?.accessToken) {
@@ -256,6 +282,8 @@ export default function BuyerProvidersPage() {
         ) : filteredSuppliers.length === 0 ? (
           <p className="px-5 py-12 text-center text-sm text-slate-500">No encontramos proveedores con ese criterio.</p>
         ) : (
+          <>
+          {chatError ? <p className="mx-4 mt-3 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13.5px] text-rose-700">{chatError}</p> : null}
           <ul className="divide-y divide-slate-200" data-tour="suppliers-list">
             {filteredSuppliers.map((supplier) => {
               const isFavorite = favorites.includes(supplier.id);
@@ -311,15 +339,24 @@ export default function BuyerProvidersPage() {
                     </div>
                   </div>
 
-                  <div className="grid shrink-0 grid-cols-[0.8fr_1.2fr] gap-2.5 lg:flex">
+                  <div className="grid shrink-0 grid-cols-[0.7fr_1.3fr] gap-2.5 lg:flex">
                     <Link
                       className="flex h-10 items-center justify-center rounded-[10px] border border-[#1f5bff]/50 px-4 text-sm font-semibold transition hover:bg-[#f3f6ff]"
                       href={`/dashboard/comprador/proveedores/${supplier.slug}`}
                     >
                       <span className="text-[#1f5bff]">Ver ficha</span>
                     </Link>
+                    <button
+                      className="flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-[10px] border border-[#1f5bff]/50 px-3 text-sm font-semibold text-[#1f5bff] lg:px-4 transition hover:bg-[#f3f6ff] disabled:cursor-wait disabled:opacity-60"
+                      disabled={openingChat !== null}
+                      onClick={() => void openChat(supplier.id)}
+                      type="button"
+                    >
+                      <ChatIcon />
+                      {openingChat === supplier.id ? 'Abriendo…' : 'Iniciar conversación'}
+                    </button>
                     <Link
-                      className="flex h-10 items-center justify-center rounded-[10px] bg-[#1f5bff] px-4 text-sm font-semibold transition hover:bg-[#194ee6]"
+                      className="col-span-2 flex h-10 items-center justify-center rounded-[10px] bg-[#1f5bff] px-4 text-sm font-semibold transition hover:bg-[#194ee6] lg:col-auto"
                       href={`/dashboard/comprador/solicitudes/nueva${firstCategory ? `?category=${encodeURIComponent(firstCategory)}` : ''}`}
                     >
                       <span className="whitespace-nowrap text-white">Solicitar cotización</span>
@@ -329,6 +366,7 @@ export default function BuyerProvidersPage() {
               );
             })}
           </ul>
+          </>
         )}
       </section>
     </div>

@@ -25,7 +25,7 @@ import {
 } from '@/lib/atar-api';
 import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
 import { getDefaultUnit } from '@/lib/request-units';
-import { AtariaShowcase, AtarBrand, HomeWaves, ProfileTalkCard, ProfileWriteCard } from './advisor-home';
+import { AtariaShowcase, AtarBrand, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard } from './advisor-home';
 import AtariaCharacter, { type AtariaMood } from './ataria-character';
 import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage } from './use-voice-io';
 
@@ -723,11 +723,11 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
             : 'idle';
 
   return (
-    <div className="relative isolate flex min-h-[calc(100dvh-76px)] w-full flex-col lg:min-h-[calc(100dvh-64px)] bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),radial-gradient(900px_700px_at_100%_100%,rgba(31,91,255,0.10),rgba(31,91,255,0)_70%),radial-gradient(700px_500px_at_0%_100%,rgba(31,91,255,0.05),rgba(31,91,255,0)_70%),linear-gradient(180deg,#f7f9fe_0%,#eef2fc_100%)]">
+    <div className={`relative isolate flex w-full flex-col ${started ? 'min-h-[calc(100dvh-76px)] lg:min-h-[calc(100dvh-64px)]' : 'h-[calc(100dvh-76px)] overflow-hidden lg:h-[calc(100dvh-64px)]'} bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),radial-gradient(900px_700px_at_100%_100%,rgba(31,91,255,0.10),rgba(31,91,255,0)_70%),radial-gradient(700px_500px_at_0%_100%,rgba(31,91,255,0.05),rgba(31,91,255,0)_70%),linear-gradient(180deg,#f7f9fe_0%,#eef2fc_100%)]`}>
     {!started ? <HomeWaves tone="blue" /> : null}
-    <div className="relative mx-auto flex w-full max-w-[1180px] flex-1 flex-col px-4 pt-4 lg:px-6">
+    <div className="relative mx-auto flex min-h-0 w-full max-w-[1180px] flex-1 flex-col px-4 pt-4 lg:px-6">
       {/* Encabezado */}
-      <div className={`flex items-center gap-3 ${started ? 'justify-between' : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
+      <div className={`flex items-center gap-3 ${started ? `sticky top-0 lg:top-16 z-30 -mx-4 -mt-4 justify-between border-b border-slate-200/70 bg-[#f6f8fe]/95 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6` : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
         {started ? (
           <span className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-800">
             <AtariaCharacter className="w-11" getLevel={voice.getLevel} mood={mood} />
@@ -773,8 +773,9 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       ) : null}
 
       {/* Bienvenida (estilo "¿en qué te ayudo?") o la conversación */}
-      <div aria-live="polite" className="flex-1 py-6">
+      <div aria-live="polite" className={started ? 'flex-1 py-6' : 'min-h-0 flex-1 py-2'}>
         {!started ? (
+          <FitToHeight>
           <div className="mx-auto flex max-w-[1080px] flex-col items-center text-center">
             <AtarBrand tone="blue" />
             <h1 className="mt-2.5 text-[28px] font-extrabold leading-[1.08] tracking-[-0.035em] text-slate-950 sm:mt-5 sm:text-[44px] sm:[@media(max-height:960px)]:mt-3 sm:[@media(max-height:960px)]:text-[38px]">
@@ -821,6 +822,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
             </div>
 
           </div>
+          </FitToHeight>
         ) : (
           <div className="mx-auto w-full max-w-[860px] space-y-4">
             {entries.map((entry) => (
@@ -860,7 +862,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       </div>
 
       {/* Barra para hablar, escribir o mandar una foto */}
-      <div data-tour="advisor-composer" className={`sticky bottom-[76px] z-20 -mx-4 px-4 pb-3 pt-4 lg:bottom-0 lg:-mx-6 lg:px-6 lg:pb-5 ${started ? 'bg-gradient-to-t from-[#e9effc] via-[#e9effc]/85 to-transparent' : ''}`}>
+      <div data-tour="advisor-composer" className={`z-20 -mx-4 px-4 pb-3 pt-2 lg:-mx-6 lg:px-6 lg:pb-5 ${started ? 'sticky bottom-[76px] bg-gradient-to-t from-[#e9effc] via-[#e9effc]/85 to-transparent pt-4 lg:bottom-0' : 'relative shrink-0'}`}>
         <div className="mx-auto w-full max-w-[1150px]">
         {error ? <p className="mb-2 rounded-xl bg-rose-50 px-3.5 py-2.5 text-[13.5px] text-rose-700">{error}</p> : null}
         {voiceStage ? (

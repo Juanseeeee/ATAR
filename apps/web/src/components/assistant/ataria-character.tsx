@@ -127,13 +127,20 @@ export default function AtariaCharacter({
 
       <div className="ataria-float absolute inset-0">
         <div className="ataria-motion absolute inset-0">
+          {/* Giro 3D de a ratos hacia los costados (todo el personaje). */}
+          <div className="ataria-turn absolute inset-0">
           <div className="ataria-antenna absolute inset-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img alt="" className="absolute inset-0 h-full w-full" draggable={false} src={`/ataria/ataria-antenna${palette.suffix}.webp`} />
             <span className="ataria-antenna-glow" />
           </div>
+          {/* Brazo derecho aparte: el que saluda. Va detrás del torso para que el hombro no se note. */}
+          <div className="ataria-arm absolute inset-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img alt="" className="absolute inset-0 h-full w-full" draggable={false} src="/ataria/ataria-arm.webp" />
+          </div>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img alt="" className="absolute inset-0 h-full w-full" draggable={false} src={`/ataria/ataria-body${palette.suffix}.webp`} />
+          <img alt="" className="absolute inset-0 h-full w-full" draggable={false} src={`/ataria/ataria-torso${palette.suffix}.webp`} />
 
           <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}>
             <defs>
@@ -145,10 +152,12 @@ export default function AtariaCharacter({
                 </feMerge>
               </filter>
             </defs>
-            <g fill="none" filter={`url(#${glowId})`} stroke={palette.glow} strokeLinecap="round" strokeWidth="8.5">
+            {/* La cara se corre hacia el lado al que gira, para dar volumen. */}
+            <g className="ataria-face" fill="none" filter={`url(#${glowId})`} stroke={palette.glow} strokeLinecap="round" strokeWidth="8.5">
               <Face glow={palette.glow} mood={mood} mouthRef={mouthRef} />
             </g>
           </svg>
+          </div>
 
           {mood === 'error' ? <span className="ataria-alert">!</span> : null}
         </div>
