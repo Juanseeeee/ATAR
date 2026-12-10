@@ -1482,6 +1482,11 @@ function SuppliersCard({
                         Verificado
                       </span>
                     ) : null}
+                    {supplier.featured ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800" title="Proveedor con plan de posicionamiento">
+                        ★ Destacado
+                      </span>
+                    ) : null}
                   </span>
                   <span className="mt-0.5 block text-[12.5px] text-slate-500">
                     {[place || null, supplier.distanceKm !== null ? `a ${supplier.distanceKm.toLocaleString('es-AR')} km` : null].filter(Boolean).join(' · ') ||

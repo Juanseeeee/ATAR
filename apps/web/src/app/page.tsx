@@ -232,7 +232,7 @@ const COUNTRIES: { name: string; flag: FlagName | null }[] = [
 // del texto y, al pasar el mouse, el de toda la tarjeta.
 const HERO_ROLES: { label: string; hint: string; href: string; icon: IconName; color: string; fill: string }[] = [
   { label: 'Cliente', hint: 'Quiero comprar', href: '/acceso?perfil=cliente', icon: 'cart', color: 'text-[#1f5bff]', fill: 'bg-[#1f5bff] shadow-[0_18px_44px_rgba(31,91,255,0.40)]' },
-  { label: 'Vendedor', hint: 'Trabajo para una empresa', href: '/acceso?perfil=vendedor', icon: 'users', color: 'text-[#16a34a]', fill: 'bg-[#16a34a] shadow-[0_18px_44px_rgba(22,163,74,0.38)]' },
+  { label: 'Vendedor', hint: 'Ingresá con la cuenta que te dio tu empresa', href: '/acceso?perfil=vendedor', icon: 'users', color: 'text-[#16a34a]', fill: 'bg-[#16a34a] shadow-[0_18px_44px_rgba(22,163,74,0.38)]' },
   { label: 'Proveedor', hint: 'Quiero vender mis productos', href: '/acceso?perfil=proveedor', icon: 'factory', color: 'text-[#6440e8]', fill: 'bg-[#6440e8] shadow-[0_18px_44px_rgba(100,64,232,0.40)]' },
 ];
 

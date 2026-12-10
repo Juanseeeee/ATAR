@@ -9,6 +9,8 @@ function makePrismaMock() {
       findUnique: jest.fn().mockResolvedValue({ id: 'default', dueDays: 15 }),
     },
     billingCommission: { findMany: jest.fn().mockResolvedValue([]) },
+    positioningSubscription: { findMany: jest.fn().mockResolvedValue([]) },
+    billingCharge: { findMany: jest.fn().mockResolvedValue([]) },
     billingSettlement: {
       findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn().mockResolvedValue({}),

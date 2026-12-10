@@ -97,6 +97,78 @@ export class BillingSettlementsService {
   }
 
   /**
+   * Planes de posicionamiento a cobrar en el período: uno por empresa, el más
+   * caro que haya estado activo algún día del mes (si cambió de plan, se cobra
+   * el más alto; se cobra el mes completo). No persiste nada.
+   */
+  private async planChargeCandidates(window: PeriodWindow, code: string) {
+    const [subscriptions, alreadySettled] = await Promise.all([
+      this.prisma.positioningSubscription.findMany({
+        where: {
+          startedAt: { lt: window.endsAt },
+          OR: [{ cancelledAt: null }, { cancelledAt: { gte: window.startsAt } }],
+        },
+        include: {
+          plan: { select: { name: true } },
+          company: { select: { id: true, name: true } },
+        },
+      }),
+      this.prisma.billingCharge.findMany({
+        where: { periodCode: code, settlementId: { not: null } },
+        select: { companyId: true },
+      }),
+    ]);
+    const settled = new Set(alreadySettled.map((c) => c.companyId));
+    const best = new Map<string, (typeof subscriptions)[number]>();
+    for (const sub of subscriptions) {
+      if (settled.has(sub.companyId)) continue;
+      const current = best.get(sub.companyId);
+      if (!current || sub.priceMonthly > current.priceMonthly) {
+        best.set(sub.companyId, sub);
+      }
+    }
+    return [...best.values()].map((sub) => ({
+      companyId: sub.companyId,
+      companyName: sub.company.name,
+      subscriptionId: sub.id,
+      description: `Plan de posicionamiento ${sub.plan.name} — ${code}`,
+      amount: roundMoney(sub.priceMonthly),
+      currency: sub.currency,
+    }));
+  }
+
+  /** Crea (idempotente) los cargos del período y devuelve los que faltan liquidar. */
+  private async ensurePlanCharges(window: PeriodWindow, code: string) {
+    const candidates = await this.planChargeCandidates(window, code);
+    for (const candidate of candidates) {
+      await this.prisma.billingCharge.upsert({
+        where: {
+          companyId_periodCode: { companyId: candidate.companyId, periodCode: code },
+        },
+        create: {
+          companyId: candidate.companyId,
+          subscriptionId: candidate.subscriptionId,
+          periodCode: code,
+          description: candidate.description,
+          amount: candidate.amount,
+          currency: candidate.currency,
+        },
+        // Aún sin liquidar: refleja el plan más alto del mes.
+        update: {
+          subscriptionId: candidate.subscriptionId,
+          description: candidate.description,
+          amount: candidate.amount,
+          currency: candidate.currency,
+        },
+      });
+    }
+    return this.prisma.billingCharge.findMany({
+      where: { periodCode: code, settlementId: null },
+      include: { company: { select: { id: true, name: true } } },
+    });
+  }
+
+  /**
    * Vista previa: qué va a cobrar ATAR en el período, agrupado por empresa+moneda.
    * No persiste nada.
    */
@@ -115,6 +187,8 @@ export class BillingSettlementsService {
         operationsCount: number;
         baseTotal: number;
         commissionTotal: number;
+        chargesTotal: number;
+        charges: { description: string; amount: number }[];
         commissions: {
           requestId: string;
           generatedAt: Date;
@@ -134,6 +208,8 @@ export class BillingSettlementsService {
         operationsCount: 0,
         baseTotal: 0,
         commissionTotal: 0,
+        chargesTotal: 0,
+        charges: [],
         commissions: [],
       };
       group.operationsCount += 1;
@@ -150,12 +226,34 @@ export class BillingSettlementsService {
       groups.set(key, group);
     }
 
+    for (const charge of await this.planChargeCandidates(window, code)) {
+      const key = `${charge.companyId}__${charge.currency}`;
+      const group = groups.get(key) ?? {
+        companyId: charge.companyId,
+        companyName: charge.companyName,
+        currency: charge.currency,
+        payer: 'SUPPLIER',
+        operationsCount: 0,
+        baseTotal: 0,
+        commissionTotal: 0,
+        chargesTotal: 0,
+        charges: [],
+        commissions: [],
+      };
+      group.chargesTotal = roundMoney(group.chargesTotal + charge.amount);
+      group.charges.push({ description: charge.description, amount: charge.amount });
+      groups.set(key, group);
+    }
+
     return {
       period: code,
       window,
       settlements: [...groups.values()],
       totalCommission: roundMoney(
         [...groups.values()].reduce((sum, g) => sum + g.commissionTotal, 0),
+      ),
+      totalCharges: roundMoney(
+        [...groups.values()].reduce((sum, g) => sum + g.chargesTotal, 0),
       ),
     };
   }
@@ -182,12 +280,38 @@ export class BillingSettlementsService {
     });
 
     const commissions = await this.closableCommissions(window);
+    const charges = await this.ensurePlanCharges(window, code);
 
-    // Agrupar por empresa + moneda.
-    const groups = new Map<string, typeof commissions>();
+    // Agrupar por empresa + moneda: comisiones de operaciones y cargos fijos.
+    const groups = new Map<
+      string,
+      {
+        companyId: string;
+        currency: string;
+        payer: (typeof commissions)[number]['payer'];
+        commissions: typeof commissions;
+        charges: typeof charges;
+      }
+    >();
+    const groupFor = (companyId: string, currency: string) => {
+      const key = `${companyId}__${currency}`;
+      const group = groups.get(key) ?? {
+        companyId,
+        currency,
+        payer: 'SUPPLIER' as (typeof commissions)[number]['payer'],
+        commissions: [],
+        charges: [],
+      };
+      groups.set(key, group);
+      return group;
+    };
     for (const c of commissions) {
-      const key = `${c.companyId}__${c.currency}`;
-      groups.set(key, [...(groups.get(key) ?? []), c]);
+      const group = groupFor(c.companyId, c.currency);
+      group.payer = c.payer;
+      group.commissions.push(c);
+    }
+    for (const charge of charges) {
+      groupFor(charge.companyId, charge.currency).charges.push(charge);
     }
 
     let seq = await this.prisma.billingSettlement.count({
@@ -197,7 +321,7 @@ export class BillingSettlementsService {
     let skipped = 0;
 
     for (const group of groups.values()) {
-      const first = group[0];
+      const first = group;
       const existing = await this.prisma.billingSettlement.findUnique({
         where: {
           periodId_companyId_currency: {
@@ -211,13 +335,14 @@ export class BillingSettlementsService {
       if (existing && existing.status !== SettlementStatus.DRAFT) {
         // Ya emitida/pagada: no se le agregan comisiones nuevas (requeriría ajuste).
         this.logger.warn(
-          `Liquidación ${existing.documentNumber} ya ${existing.status}; ${group.length} comisión(es) nueva(s) quedan sin liquidar.`,
+          `Liquidación ${existing.documentNumber} ya ${existing.status}; ${group.commissions.length} comisión(es) y ${group.charges.length} cargo(s) nuevo(s) quedan sin liquidar.`,
         );
-        skipped += group.length;
+        skipped += group.commissions.length + group.charges.length;
         continue;
       }
 
-      const commissionIds = group.map((c) => c.id);
+      const commissionIds = group.commissions.map((c) => c.id);
+      const chargeIds = group.charges.map((c) => c.id);
 
       await this.prisma.$transaction(async (tx) => {
         let settlementId = existing?.id;
@@ -249,10 +374,19 @@ export class BillingSettlementsService {
           },
         });
 
-        // Recalcular totales desde TODAS las comisiones de la liquidación.
+        await tx.billingCharge.updateMany({
+          where: { id: { in: chargeIds } },
+          data: { settlementId },
+        });
+
+        // Recalcular totales desde TODAS las comisiones y cargos de la liquidación.
         const all = await tx.billingCommission.findMany({
           where: { settlementId },
         });
+        const allCharges = await tx.billingCharge.findMany({
+          where: { settlementId },
+        });
+        const chargesTotal = roundMoney(allCharges.reduce((sum, c) => sum + c.amount, 0));
         const adjustments = await tx.billingAdjustment.findMany({
           where: { settlementId },
         });
@@ -270,7 +404,8 @@ export class BillingSettlementsService {
             baseTotal,
             commissionTotal,
             adjustmentsTotal,
-            grandTotal: roundMoney(commissionTotal + adjustmentsTotal),
+            chargesTotal,
+            grandTotal: roundMoney(commissionTotal + chargesTotal + adjustmentsTotal),
           },
         });
 
@@ -292,6 +427,7 @@ export class BillingSettlementsService {
         code,
         settlements: createdOrUpdated.length,
         commissions: commissions.length,
+        charges: charges.length,
         skipped,
       },
     );
@@ -301,6 +437,7 @@ export class BillingSettlementsService {
       settlements: createdOrUpdated,
       settlementsCount: createdOrUpdated.length,
       commissionsProcessed: commissions.length,
+      chargesProcessed: charges.length,
       skipped,
     };
   }

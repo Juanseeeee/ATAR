@@ -4,6 +4,11 @@ import { slugifyCompanyName } from '../common/slug.util';
 import { distanceKm } from '../locations/locations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { Ranking } from './supplier-advisor.ai';
+import {
+  applyPositioning,
+  featuredLabel,
+  tierTieBreak,
+} from '../positioning/positioning-rank';
 
 /**
  * Busqueda y orden de proveedores para el asesor de compra. Todo con datos
@@ -46,6 +51,8 @@ export type SupplierCandidate = {
   }[];
   rating: { average: number; count: number } | null;
   sellers: string[];
+  /** Plan de posicionamiento activo: 0 sin plan, 1 Visible, 2 Destacado, 3 Lider. */
+  featuredTier?: number;
 };
 
 export type ReferencePriceMatch = SupplierCandidate['referencePrices'][number];
@@ -65,6 +72,8 @@ export type RankedSupplier = {
   sellers: string[];
   /** Cuantos renglones del pedido trabaja (por rubro o producto). */
   coverage: { covered: number; total: number };
+  /** "Destacado" si tiene un plan de posicionamiento pago; si no, null. */
+  featured: { tier: number; label: string } | null;
 };
 
 export type RankingOptions = {
@@ -126,6 +135,10 @@ export class SupplierSearchService {
               user: { select: { firstName: true, lastName: true } },
             },
           },
+          positioningSubscriptions: {
+            where: { status: 'ACTIVE' },
+            select: { plan: { select: { tier: true } } },
+          },
         },
         take: 3000,
       }),
@@ -176,6 +189,10 @@ export class SupplierSearchService {
         referencePrices: company.referencePrices,
         rating: ratingBy.get(company.id) ?? null,
         sellers: Array.from(new Set(people.filter(Boolean))),
+        featuredTier: Math.max(
+          0,
+          ...company.positioningSubscriptions.map((sub) => sub.plan.tier),
+        ),
       };
     });
   }
@@ -384,8 +401,15 @@ function toRanked(
       covered: orderRelevance(lines, candidate).covered,
       total: lines.length,
     },
+    featured: tierOf(candidate)
+      ? { tier: tierOf(candidate), label: featuredLabel(tierOf(candidate))! }
+      : null,
   };
 }
+
+const tierOf = (candidate: { featuredTier?: number }) =>
+  candidate.featuredTier ?? 0;
+const rankedTier = (supplier: RankedSupplier) => supplier.featured?.tier ?? 0;
 
 /**
  * Los proveedores que venden algo de lo pedido: primero los que cubren mas
@@ -402,7 +426,8 @@ export function relevantCandidates(
       (a, b) =>
         b.covered - a.covered ||
         b.score - a.score ||
-        Number(b.candidate.isVerified) - Number(a.candidate.isVerified),
+        Number(b.candidate.isVerified) - Number(a.candidate.isVerified) ||
+        tierTieBreak(tierOf(a.candidate), tierOf(b.candidate)),
     )
     .map((entry) => entry.candidate);
 }
@@ -445,35 +470,41 @@ export function rankSuppliers(
 
   if (ranking === 'nearest') {
     if (!origin) return [];
-    return relevant
+    const sorted = relevant
       .filter(hasPoint)
       .map((candidate) => toRanked(candidate, need, origin))
-      .sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity))
-      .slice(0, limit);
+      .sort(
+        (a, b) =>
+          (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) ||
+          tierTieBreak(rankedTier(a), rankedTier(b)),
+      );
+    return applyPositioning(sorted, rankedTier).slice(0, limit);
   }
 
   if (ranking === 'cheapest') {
-    return relevant
+    const sorted = relevant
       .map((candidate) => toRanked(candidate, need, origin))
       .filter((supplier) => supplier.referencePrice)
       .sort(
         (a, b) =>
           Number(a.referencePrice!.currency !== 'ARS') -
             Number(b.referencePrice!.currency !== 'ARS') ||
-          a.referencePrice!.unitPrice - b.referencePrice!.unitPrice,
-      )
-      .slice(0, limit);
+          a.referencePrice!.unitPrice - b.referencePrice!.unitPrice ||
+          tierTieBreak(rankedTier(a), rankedTier(b)),
+      );
+    return applyPositioning(sorted, rankedTier).slice(0, limit);
   }
 
-  return relevant
+  const sorted = relevant
     .filter((candidate) => candidate.rating && candidate.rating.count > 0)
     .map((candidate) => toRanked(candidate, need, origin))
     .sort(
       (a, b) =>
         ratingScore(b.rating!) - ratingScore(a.rating!) ||
-        b.rating!.count - a.rating!.count,
-    )
-    .slice(0, limit);
+        b.rating!.count - a.rating!.count ||
+        tierTieBreak(rankedTier(a), rankedTier(b)),
+    );
+  return applyPositioning(sorted, rankedTier).slice(0, limit);
 }
 
 export type QuoteLine = {

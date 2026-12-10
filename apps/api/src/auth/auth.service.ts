@@ -2,12 +2,16 @@
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { CompanyType, MembershipRole } from '@prisma/client';
+import { CompanyType, MembershipRole, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { hashInvitationToken } from '../common/invitation-token';
+import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -17,7 +21,59 @@ export class AuthService {
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** Invitacion valida (no aceptada, no revocada, no vencida) o error. */
+  private async findOpenInvitation(token: string) {
+    const invitation = await this.prisma.sellerInvitation.findUnique({
+      where: { tokenHash: hashInvitationToken(token) },
+      include: {
+        user: { select: { id: true, email: true, firstName: true, lastName: true, status: true } },
+        company: { select: { name: true } },
+      },
+    });
+    if (!invitation || invitation.revokedAt) {
+      throw new NotFoundException('Este link de invitación no es válido. Pedile uno nuevo a tu empresa.');
+    }
+    if (invitation.acceptedAt) {
+      throw new GoneException('Esta invitación ya se usó. Ingresá con tu email y contraseña.');
+    }
+    if (invitation.expiresAt.getTime() < Date.now()) {
+      throw new GoneException('Este link venció. Pedile a tu empresa que te mande uno nuevo.');
+    }
+    return invitation;
+  }
+
+  /** Datos para la pantalla "Creá tu contraseña" (sin exponer nada más). */
+  async getInvitation(token: string) {
+    const invitation = await this.findOpenInvitation(token);
+    return {
+      email: invitation.user.email,
+      firstName: invitation.user.firstName,
+      lastName: invitation.user.lastName,
+      companyName: invitation.company.name,
+      expiresAt: invitation.expiresAt,
+    };
+  }
+
+  /** El vendedor elige su contraseña: activa la cuenta e inicia sesión. */
+  async acceptInvitation(token: string, password: string) {
+    const invitation = await this.findOpenInvitation(token);
+    const passwordHash = await bcrypt.hash(password, 10);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: invitation.userId },
+        data: { passwordHash, status: UserStatus.ACTIVE },
+      }),
+      this.prisma.sellerInvitation.update({
+        where: { id: invitation.id },
+        data: { acceptedAt: new Date() },
+      }),
+    ]);
+    const user = await this.usersService.findByEmail(invitation.user.email);
+    return this.buildAuthResponse(user);
+  }
 
   async register(dto: RegisterDto) {
     // El rol ADMIN es el dueño/operador de la plataforma ATAR y da acceso al
@@ -35,21 +91,12 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
-    // El vendedor no crea empresa: se suma al equipo de una que ya existe.
+    // El vendedor ya no se registra solo: lo da de alta su empresa desde
+    // Vendedores y entra con el link de invitacion (acceptInvitation).
     if (dto.role === MembershipRole.SELLER) {
-      if (!dto.companyId) {
-        throw new BadRequestException('Elegi la empresa para la que vas a vender.');
-      }
-
-      const seller = await this.usersService.createSellerForCompany({
-        email: dto.email,
-        passwordHash,
-        firstName: dto.firstName,
-        lastName: dto.lastName,
-        companyId: dto.companyId,
-      });
-
-      return this.buildAuthResponse(seller);
+      throw new ForbiddenException(
+        'Los vendedores los da de alta su empresa. Pedile a tu empresa que te invite desde ATAR.',
+      );
     }
 
     const user = await this.usersService.createWithCompany({

@@ -8,6 +8,7 @@ import {
   ApiError,
   atarApi,
   type CreateQuotePayload,
+  type FeeRatesRecord,
   type QuoteItemAvailability,
   type QuoteRecord,
   type RequestRecord,
@@ -82,12 +83,19 @@ function createDraft(quote?: QuoteRecord | null): QuoteDraft {
   const availabilities: Record<string, QuoteItemAvailability> = {};
   const itemNotes: Record<string, string> = {};
   for (const item of quote?.items ?? []) {
-    unitPrices[item.requestItemId] = item.unitPrice != null ? String(item.unitPrice) : '';
+    // El vendedor edita su precio neto; unitPrice es lo que ve el cliente.
+    const net = item.netUnitPrice ?? item.unitPrice;
+    unitPrices[item.requestItemId] = net != null ? String(net) : '';
     availabilities[item.requestItemId] = item.availability ?? 'QUOTED';
     itemNotes[item.requestItemId] = item.note ?? '';
   }
   return {
-    amount: typeof quote?.amount === 'number' ? String(quote.amount) : '',
+    amount:
+      typeof quote?.netAmount === 'number'
+        ? String(quote.netAmount)
+        : typeof quote?.amount === 'number'
+          ? String(quote.amount)
+          : '',
     unitPrices,
     availabilities,
     itemNotes,
@@ -166,6 +174,25 @@ export default function SupplierRequestDetailPage() {
       paymentTerms: current.paymentTerms || (sp.financingSummary ?? ''),
     }));
   }, [profile, existingQuote]);
+
+  // Comisiones que se suman al precio (ATAR y, si hay, el vendedor).
+  const [feeRates, setFeeRates] = useState<FeeRatesRecord | null>(null);
+  const feeCurrency = draft.currency.trim() || 'ARS';
+  useEffect(() => {
+    if (!session?.accessToken || !requestId) {
+      return;
+    }
+    let cancelled = false;
+    atarApi
+      .getFeeRates({ requestId, currency: feeCurrency }, session.accessToken)
+      .then((rates) => {
+        if (!cancelled) setFeeRates(rates);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.accessToken, requestId, feeCurrency]);
 
   const requestItems = request?.items ?? [];
   const quoteTotal = requestItems.reduce((sum, item) => {
@@ -298,6 +325,44 @@ export default function SupplierRequestDetailPage() {
       ]
     : [];
 
+  const netForBreakdown = requestItems.length > 0 ? quoteTotal : Number(draft.amount || 0);
+  const formatPct = (value: number) => `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(value)}%`;
+  const money2 = (value: number) =>
+    new Intl.NumberFormat('es-AR', { style: 'currency', currency: feeCurrency.length === 3 ? feeCurrency : 'ARS', maximumFractionDigits: 2 }).format(value);
+  const platformFee = feeRates ? Math.round(netForBreakdown * feeRates.platformPercent) / 100 : 0;
+  const sellerFee = feeRates ? Math.round(netForBreakdown * feeRates.sellerPercent) / 100 : 0;
+  const feeBreakdownBox =
+    feeRates && (feeRates.platformPercent > 0 || feeRates.sellerPercent > 0) ? (
+      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-600 lg:col-span-2">
+        <div className="flex justify-between">
+          <span>Tu precio neto</span>
+          <span className="font-medium text-slate-800">{money2(netForBreakdown)}</span>
+        </div>
+        {feeRates.platformPercent > 0 ? (
+          <div className="flex justify-between">
+            <span>+ Servicio ATAR ({formatPct(feeRates.platformPercent)})</span>
+            <span>{money2(platformFee)}</span>
+          </div>
+        ) : null}
+        {feeRates.sellerPercent > 0 ? (
+          <div className="flex justify-between">
+            <span>
+              + Comisión del vendedor ({formatPct(feeRates.sellerPercent)}){feeRates.sellerName ? ` · ${feeRates.sellerName}` : ''}
+            </span>
+            <span>{money2(sellerFee)}</span>
+          </div>
+        ) : null}
+        <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-slate-900">
+          <span>Precio que ve el cliente</span>
+          <span>{money2(netForBreakdown + platformFee + sellerFee)}</span>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Cargás tu precio neto; las comisiones se suman solas al precio del cliente. El cliente te paga el total; ATAR
+          factura su parte en la liquidación mensual{feeRates.sellerPercent > 0 ? ' y la comisión del vendedor la paga la empresa' : ''}.
+        </p>
+      </div>
+    ) : null;
+
   // Formulario de cotización. Se usa en dos lugares: dentro de la página en
   // escritorio y en el panel que sube desde abajo en mobile.
   const quoteForm = (
@@ -306,7 +371,7 @@ export default function SupplierRequestDetailPage() {
         {requestItems.length > 0 ? (
           <div className="space-y-2 lg:col-span-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600">Precio unitario por producto</span>
+              <span className="text-xs font-medium text-slate-600">Tu precio neto unitario por producto</span>
               <label className="flex items-center gap-1 text-xs text-slate-400">
                 Moneda
                 <input
@@ -425,14 +490,15 @@ export default function SupplierRequestDetailPage() {
             })}
 
             <div className="flex items-center justify-between rounded-xl bg-indigo-100 px-3 py-2.5">
-              <span className="text-xs font-semibold text-indigo-700">Total de la cotización</span>
+              <span className="text-xs font-semibold text-indigo-700">Total neto de la cotización</span>
               <span className="text-sm font-bold text-indigo-700">
                 {formatCurrency(quoteTotal, draft.currency)}
               </span>
             </div>
+            {feeBreakdownBox}
           </div>
         ) : (
-          <Field className="lg:col-span-2" label="Precio total">
+          <Field className="lg:col-span-2" label="Tu precio neto total">
             <div className="flex items-stretch overflow-hidden rounded-xl border border-slate-300 bg-seller-surface focus-within:border-indigo-400">
               <span className="flex items-center px-3 text-sm text-slate-400">$</span>
               <input
@@ -453,6 +519,7 @@ export default function SupplierRequestDetailPage() {
             </div>
           </Field>
         )}
+        {requestItems.length === 0 ? feeBreakdownBox : null}
         <p className="text-[11px] text-slate-500 lg:col-span-2">
           Estos datos vienen de tu perfil. Podés dejarlos como están o ajustarlos para esta cotización.
         </p>

@@ -163,13 +163,15 @@ export class BillingReportsService {
         !commission.settlementId,
     );
 
-    // Liquidaciones donde grandTotal != comisión + ajustes (descuadre contable).
+    // Liquidaciones donde grandTotal != comisión + cargos + ajustes (descuadre contable).
     const mismatched = settlements
       .map((settlement) => ({
         documentNumber: settlement.documentNumber,
         grandTotal: settlement.grandTotal,
         expected: roundMoney(
-          settlement.commissionTotal + settlement.adjustmentsTotal,
+          settlement.commissionTotal +
+            settlement.chargesTotal +
+            settlement.adjustmentsTotal,
         ),
       }))
       .filter((row) => Math.abs(row.grandTotal - row.expected) > 0.009);

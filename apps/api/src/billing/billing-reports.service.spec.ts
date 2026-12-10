@@ -113,6 +113,7 @@ describe('BillingReportsService — reconciliación', () => {
         grandTotal: 50,
         commissionTotal: 50,
         adjustmentsTotal: 0,
+        chargesTotal: 0,
         payments: [{ amount: 50 }],
       },
     ]);
@@ -146,6 +147,7 @@ describe('BillingReportsService — reconciliación', () => {
         grandTotal: 50,
         commissionTotal: 50,
         adjustmentsTotal: 0,
+        chargesTotal: 0,
         payments: [{ amount: 50 }],
       },
     ]);
@@ -169,6 +171,7 @@ describe('BillingReportsService — reconciliación', () => {
         grandTotal: 999,
         commissionTotal: 50,
         adjustmentsTotal: 0,
+        chargesTotal: 0,
         payments: [],
       },
     ]);
@@ -197,6 +200,7 @@ describe('BillingReportsService — export CSV', () => {
         baseTotal: 15000,
         commissionTotal: 150,
         adjustmentsTotal: 0,
+        chargesTotal: 0,
         grandTotal: 150,
         issuedAt: new Date('2026-10-01T00:00:00Z'),
         dueAt: new Date('2026-10-16T00:00:00Z'),

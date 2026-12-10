@@ -65,7 +65,7 @@ const buyerItems: ReadonlyArray<SidebarItem> = [
 
 /**
  * El menu del proveedor esta agrupado por para que sirve cada cosa. El
- * producto ahora es "un vendedor + sus clientes": Pedidos, Facturacion,
+ * producto ahora es "un vendedor + sus clientes": Pedidos,
  * Equipo, Estadisticas y Mis empresas quedan fuera del menu (las rutas
  * siguen existiendo). Lo marcado como `managerOnly` es administracion de la
  * empresa y un vendedor no lo ve.
@@ -77,7 +77,10 @@ const supplierItems: ReadonlyArray<SidebarItem> = [
   { section: 'Mi trabajo', label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
   { section: 'Mi trabajo', label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
   { section: 'Mi trabajo', label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
+  { section: 'Mi trabajo', label: 'Comisiones', href: '/dashboard/proveedor/comisiones', icon: 'chart' },
 
+  { section: 'Empresa', label: 'Vendedores', href: '/dashboard/proveedor/vendedores', icon: 'users', managerOnly: true },
+  { section: 'Empresa', label: 'Facturación', href: '/dashboard/proveedor/facturacion', icon: 'wallet', managerOnly: true },
   { section: 'Empresa', label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
   { section: 'Empresa', label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
   { section: 'Empresa', label: 'Configuración', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
@@ -394,6 +397,10 @@ export default function DashboardSidebar({
             return { ...item, badge: supplierCounters.unreadMessagesCount };
           }
 
+          if (item.href === '/dashboard/proveedor/facturacion') {
+            return { ...item, badge: supplierCounters.billingPendingCount };
+          }
+
           if (item.href === '/dashboard/proveedor/notificaciones') {
             return { ...item, badge: supplierCounters.unreadNotificationsCount };
           }
@@ -506,7 +513,32 @@ export default function DashboardSidebar({
           })}
         </nav>
 
-        <div className="px-3 pb-4">
+        <div className="space-y-3 px-3 pb-4">
+          {/* Llamado comercial: planes de posicionamiento. Lo ven el dueño
+              (contrata) y los vendedores (le avisan a su empresa). */}
+          <Link
+            className="group block overflow-hidden rounded-2xl border border-amber-300/40 bg-[linear-gradient(135deg,rgba(251,191,36,0.22)_0%,rgba(245,158,11,0.10)_55%,rgba(255,255,255,0.04)_100%)] p-3.5 transition hover:border-amber-300/70"
+            data-tour="nav-posicionamiento"
+            href="/dashboard/proveedor/posicionamiento"
+            onClick={() => onNavigate?.()}
+          >
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-950">
+              <svg aria-hidden="true" className="h-3 w-3" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 3l2.8 5.68L21 9.59l-4.5 4.39 1.06 6.21L12 17.27l-5.56 2.92 1.06-6.21L3 9.59l6.2-.91L12 3z" />
+              </svg>
+              Destacado
+            </span>
+            <p className="mt-2 text-[13px] font-semibold leading-snug text-white">
+              ¿Querés aparecer entre las primeras opciones?
+            </p>
+            <p className="mt-1 text-[11px] leading-snug text-white/75">
+              Sumá más clientes: tu empresa arriba en ATARIA y en el directorio.
+            </p>
+            <span className="mt-3 inline-flex h-8 w-full items-center justify-center rounded-xl bg-amber-300 text-xs font-bold text-amber-950 transition group-hover:bg-amber-200">
+              Ver planes
+            </span>
+          </Link>
+
           <div className="rounded-2xl border border-white/15 bg-seller-900 p-3.5">
             <div className="flex items-center gap-3">
               <div className="relative h-10 w-10 overflow-hidden rounded-2xl bg-white">

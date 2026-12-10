@@ -13,6 +13,8 @@ import {
   RequestStatus,
 } from '@prisma/client';
 import { AuthUser } from '../auth/auth-user.interface';
+import { BillingService } from '../billing/billing.service';
+import { feeBreakdown, grossUnitPrice } from '../billing/fees';
 import { resolveCompanyId, resolveOptionalCompanyId, resolveSupplierWorkspace } from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,6 +27,7 @@ export class QuotesService {
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
     private readonly assignmentsService: AssignmentsService,
+    private readonly billingService: BillingService,
   ) {}
 
   async create(user: AuthUser, requestId: string, dto: CreateQuoteDto, activeCompanyId?: string) {
@@ -87,6 +90,21 @@ export class QuotesService {
       },
     });
 
+    // Comisiones que se suman al precio: el vendedor carga su neto y el
+    // cliente ve neto + ATAR + vendedor. Los % quedan congelados en la
+    // cotizacion (ver billing/fees.ts).
+    const currency = dto.currency ?? existingQuote?.currency ?? 'ARS';
+    const sellerUserId = await this.billingService.resolveQuoteSeller({
+      supplierCompanyId,
+      requestId,
+      quotingUserId: user.userId,
+    });
+    const rates = await this.billingService.currentFeeRates({
+      supplierCompanyId,
+      currency,
+      hasSeller: Boolean(sellerUserId),
+    });
+
     // Precio unitario por producto: el total de la cotizacion es la suma de
     // (cantidad pedida del producto x precio unitario ofrecido). Si no vienen
     // items, se usa el amount legacy (una sola cifra total).
@@ -95,6 +113,7 @@ export class QuotesService {
       | {
           requestItemId: string;
           unitPrice: number | null;
+          netUnitPrice: number | null;
           availability: QuoteItemAvailability;
           note: string | null;
         }[]
@@ -123,13 +142,27 @@ export class QuotesService {
         }
         return {
           requestItemId: line.requestItemId,
-          unitPrice: price,
+          // Lo que ve el cliente, con las comisiones incluidas.
+          unitPrice: price != null ? grossUnitPrice(price, rates) : null,
+          netUnitPrice: price,
           availability,
           note: line.note?.trim() || null,
         };
       });
       computedAmount = total;
     }
+
+    // computedAmount es el neto del vendedor; amount pasa a ser el precio al cliente.
+    const fees = typeof computedAmount === 'number' ? feeBreakdown(computedAmount, rates) : null;
+    const pricing = {
+      amount: fees ? fees.grossAmount : computedAmount,
+      netAmount: fees?.netAmount ?? null,
+      platformFeePercent: fees ? rates.platformPercent : null,
+      sellerFeePercent: fees ? rates.sellerPercent : null,
+      platformFeeAmount: fees?.platformFeeAmount ?? null,
+      sellerFeeAmount: fees?.sellerFeeAmount ?? null,
+      sellerUserId,
+    };
 
     if (existingQuote) {
       const [, updatedQuote] = await this.prisma.$transaction([
@@ -143,8 +176,8 @@ export class QuotesService {
         this.prisma.quote.update({
           where: { id: existingQuote.id },
           data: {
-            amount: computedAmount,
-            currency: dto.currency ?? existingQuote.currency,
+            ...pricing,
+            currency,
             leadTimeDays: dto.leadTimeDays,
             paymentTerms: dto.paymentTerms,
             validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
@@ -211,8 +244,8 @@ export class QuotesService {
         data: {
           requestId,
           supplierCompanyId,
-          amount: computedAmount,
-          currency: dto.currency ?? 'ARS',
+          ...pricing,
+          currency,
           leadTimeDays: dto.leadTimeDays,
           paymentTerms: dto.paymentTerms,
           validUntil: dto.validUntil ? new Date(dto.validUntil) : null,
