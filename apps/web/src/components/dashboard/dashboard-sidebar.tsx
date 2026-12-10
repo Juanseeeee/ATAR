@@ -55,7 +55,7 @@ type SidebarItem = {
 // Comprador: asistente + mensajes con vendedores. Panel, Cotizaciones, Pedidos
 // y Favoritos quedan ocultos del menú (las rutas siguen existiendo).
 const buyerItems: ReadonlyArray<SidebarItem> = [
-  { label: 'Asistente / Inicio', href: '/dashboard/comprador', icon: 'home' },
+  { label: 'Asistente', href: '/dashboard/comprador', icon: 'home' },
   { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', badge: 3 },
   { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users' },
   { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file' },
@@ -71,14 +71,12 @@ const buyerItems: ReadonlyArray<SidebarItem> = [
  * empresa y un vendedor no lo ve.
  */
 const supplierItems: ReadonlyArray<SidebarItem> = [
-  // Igual que el comprador: ATARIA arriba y Mensajes justo debajo.
-  { label: 'Asistente / Inicio', href: '/dashboard/proveedor', icon: 'home' },
-  { label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
+  { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
 
-  { section: 'CRM', label: 'Panel', href: '/dashboard/proveedor/panel', icon: 'grid' },
-  { section: 'CRM', label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
-  { section: 'CRM', label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
-  { section: 'CRM', label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
+  { section: 'Mi trabajo', label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
+  { section: 'Mi trabajo', label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
+  { section: 'Mi trabajo', label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
+  { section: 'Mi trabajo', label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
 
   { section: 'Empresa', label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
   { section: 'Empresa', label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
@@ -89,10 +87,22 @@ const supplierItems: ReadonlyArray<SidebarItem> = [
 
 function SidebarIcon({ name }: { name: SidebarIconName }) {
   if (name === 'home') {
-    // El inicio es ATARIA: estrellitas, igual que en el menú del comprador.
     return (
       <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
-        <path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17.1l-1.9-4.9-4.9-1.9 4.9-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8zM5.5 3.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5L3.4 5.6l1.5-.6z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
+        <path
+          d="M3 10.5L12 3l9 7.5V21a2 2 0 01-2 2H5a2 2 0 01-2-2v-10.5z"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+        />
+        <path
+          d="M9 23V13h6v10"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2"
+        />
       </svg>
     );
   }

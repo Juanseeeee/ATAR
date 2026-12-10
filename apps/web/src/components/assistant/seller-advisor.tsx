@@ -15,7 +15,7 @@ import {
 } from '@/lib/atar-api';
 import { buildSellerSummary, mockSellerTurn, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
 import { useWorkspace } from '@/components/auth/workspace-provider';
-import { AtariaShowcase, AtarBrand, ExampleCards, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
+import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
 import { useVoiceIO } from './use-voice-io';
 
@@ -314,11 +314,11 @@ export default function SellerAdvisor({
   const lastSuggestionsId = [...entries].reverse().find((entry) => entry.kind === 'suggestions')?.id;
 
   return (
-    <div className="relative isolate h-full overflow-y-auto bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),linear-gradient(180deg,var(--brand-wash-from)_0%,var(--brand-wash-to)_100%)]">
+    <div className={`relative isolate h-full ${started ? 'overflow-y-auto' : 'overflow-hidden'} bg-[radial-gradient(1000px_520px_at_50%_-80px,#ffffff_0%,rgba(255,255,255,0)_72%),linear-gradient(180deg,var(--brand-wash-from)_0%,var(--brand-wash-to)_100%)]`}>
       {!started ? <HomeWaves tone={tone} /> : null}
-      <div className="relative mx-auto flex min-h-full w-full max-w-[1180px] flex-col px-4 pt-4 lg:px-6">
+      <div className={`relative mx-auto flex w-full max-w-[1180px] flex-col px-4 pt-4 lg:px-6 ${started ? 'min-h-full' : 'h-full'}`}>
         {/* Encabezado */}
-        <div className={`flex items-center gap-3 ${started ? 'justify-between' : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
+        <div className={`flex items-center gap-3 ${started ? `sticky top-0 z-30 -mx-4 -mt-4 justify-between border-b border-slate-200/70 bg-[var(--brand-wash-from)]/95 px-4 py-2.5 backdrop-blur-md lg:-mx-6 lg:px-6` : 'absolute right-4 top-3 z-10 justify-end lg:right-6'}`}>
           {started ? (
             <span className="flex items-center gap-2.5 text-[15px] font-semibold text-slate-800">
               <AtariaCharacter className="w-11" getLevel={voice.getLevel} mood={mood} tone={tone} />
@@ -348,8 +348,9 @@ export default function SellerAdvisor({
           </span>
         </div>
 
-        <div aria-live="polite" className={`flex-1 ${started ? 'py-6' : 'pb-4 pt-1 sm:py-6'}`}>
+        <div aria-live="polite" className={started ? 'flex-1 py-6' : 'min-h-0 flex-1 py-2'}>
           {!started ? (
+            <FitToHeight>
             <div className="mx-auto flex max-w-[1080px] flex-col items-center text-center">
               <AtarBrand tone={tone} />
               <h1 className="mt-2.5 text-[28px] font-extrabold leading-[1.08] tracking-[-0.035em] text-slate-950 sm:mt-5 sm:text-[44px] sm:[@media(max-height:960px)]:mt-3 sm:[@media(max-height:960px)]:text-[38px]">
@@ -404,13 +405,14 @@ export default function SellerAdvisor({
                 />
               </div>
 
-              <div className="mt-6 flex w-full justify-center [@media(max-height:960px)]:mt-4">
+              <div className="mt-6 flex w-full justify-center [@media(max-height:960px)]:mt-4 [@media(max-height:760px)]:hidden">
                 <ExampleCards disabled={working} examples={SELLER_EXAMPLES} onPick={(value) => sendText(value)} tone={tone} />
               </div>
-              <Link className="mt-4 hidden text-[14px] font-semibold text-slate-500 hover:text-indigo-700 sm:inline" href={`${BASE}/panel`}>
+              <Link className="mt-4 hidden text-[14px] font-semibold text-slate-500 hover:text-indigo-700 sm:inline [@media(max-height:760px)]:hidden" href={`${BASE}/panel`}>
                 Ver el panel completo →
               </Link>
             </div>
+            </FitToHeight>
           ) : (
             <div className="mx-auto w-full max-w-[860px] space-y-4">
               {entries.map((entry) =>
