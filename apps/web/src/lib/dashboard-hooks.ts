@@ -27,6 +27,8 @@ export type SupplierWorkspaceCounters = {
   activeOrdersCount: number;
   unreadMessagesCount: number;
   unreadNotificationsCount: number;
+  /** Cosas por pagarle a ATAR (comisiones, plan, liquidaciones). Solo dueño. */
+  billingPendingCount: number;
 };
 
 export const SUPPLIER_COUNTERS_REFRESH_EVENT = 'atar:supplier-counters-refresh';
@@ -297,6 +299,7 @@ export function useSupplierWorkspaceCounters({
       myQuotes?.filter((quote) => quote.request?.order).length ?? 0,
     unreadMessagesCount: 0,
     unreadNotificationsCount: 0,
+    billingPendingCount: 0,
   });
 
   useEffect(() => {
@@ -323,11 +326,13 @@ export function useSupplierWorkspaceCounters({
       : atarApi.getSupplierQuotes(token);
 
     try {
-      const [requests, quotes, conversations, notifications] = await Promise.all([
+      const [requests, quotes, conversations, notifications, billing] = await Promise.all([
         requestsPromise,
         quotesPromise,
         atarApi.getConversations(undefined, token),
         atarApi.getNotifications({ limit: 1 }, token),
+        // Si falla (o es vendedor) no bloquea el resto de los contadores.
+        atarApi.getBillingSummary(token).catch(() => null),
       ]);
 
       setCounters({
@@ -336,6 +341,7 @@ export function useSupplierWorkspaceCounters({
         activeOrdersCount: quotes.filter((quote) => quote.request?.order).length,
         unreadMessagesCount: sumUnreadMessages(conversations),
         unreadNotificationsCount: notifications.unreadCount,
+        billingPendingCount: billing?.pendingCount ?? 0,
       });
     } catch {
       setCounters((current) => ({

@@ -7,9 +7,10 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth/auth-provider';
 import { clearSession, getUserFullName } from '@/lib/session';
 
-type AdminIconName = 'wallet' | 'factory' | 'cart' | 'gear';
+type AdminIconName = 'wallet' | 'factory' | 'cart' | 'gear' | 'chart';
 
 const ADMIN_NAV: { label: string; href: string; icon: AdminIconName }[] = [
+  { label: 'Monetización', href: '/dashboard/admin/monetizacion', icon: 'chart' },
   { label: 'Facturación', href: '/dashboard/admin/facturacion', icon: 'wallet' },
   { label: 'Proveedores', href: '/dashboard/admin/proveedores', icon: 'factory' },
   { label: 'Compradores', href: '/dashboard/admin/compradores', icon: 'cart' },
@@ -30,6 +31,14 @@ function AdminIcon({ name }: { name: AdminIconName }) {
         <path d="M3 7a2 2 0 012-2h12a2 2 0 012 2v1" {...p} />
         <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2v-6a2 2 0 00-2-2H5" {...p} />
         <path d="M16 13h.01" {...p} strokeWidth={3} />
+      </svg>
+    );
+  }
+  if (name === 'chart') {
+    return (
+      <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24">
+        <path d="M3 3v18h18" {...p} />
+        <path d="M7 15l4-4 3 3 5-6" {...p} />
       </svg>
     );
   }

@@ -434,7 +434,13 @@ function PeriodSection({
       ) : preview ? (
         <div className="mt-6 space-y-5">
           <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label="A facturar" value={formatMoney(preview.totalCommission, preview.settlements[0]?.currency ?? 'ARS')} />
+            <Stat
+              label="A facturar"
+              value={formatMoney(
+                preview.totalCommission + (preview.totalCharges ?? 0),
+                preview.settlements[0]?.currency ?? 'ARS',
+              )}
+            />
             <Stat label="Liquidaciones" value={String(preview.settlements.length)} />
             <Stat
               label="Operaciones"
@@ -456,6 +462,7 @@ function PeriodSection({
                     <th className="px-4 py-2.5 text-right font-semibold">Operaciones</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Base</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Comisión</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Plan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -471,6 +478,9 @@ function PeriodSection({
                       </td>
                       <td className="px-4 py-2.5 text-right font-semibold text-slate-900">
                         {formatMoney(group.commissionTotal, group.currency)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-slate-600">
+                        {group.chargesTotal ? formatMoney(group.chargesTotal, group.currency) : '—'}
                       </td>
                     </tr>
                   ))}

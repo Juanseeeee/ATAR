@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>ATAR — Plan de monetización</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1e293b; font-size: 10.5pt; line-height: 1.5; margin: 0; }
+  h1 { font-size: 30pt; letter-spacing: -0.02em; margin: 0; color: #0f172a; }
+  h2 { font-size: 16pt; color: #0f172a; margin: 0 0 8px; padding-top: 4px; border-bottom: 2px solid #f59e0b; padding-bottom: 4px; }
+  h3 { font-size: 12pt; color: #0f172a; margin: 16px 0 6px; }
+  p { margin: 0 0 8px; }
+  ul { margin: 0 0 8px; padding-left: 18px; }
+  li { margin-bottom: 3px; }
+  .page { page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  .cover { height: 250mm; display: flex; flex-direction: column; justify-content: space-between; }
+  .cover .band { background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #78350f 140%); color: #fff; border-radius: 14px; padding: 40px 36px; }
+  .cover .band h1 { color: #fff; font-size: 34pt; }
+  .cover .band p { color: #e2e8f0; font-size: 13pt; margin-top: 10px; }
+  .tag { display: inline-block; background: #fcd34d; color: #451a03; font-weight: 700; font-size: 8.5pt; letter-spacing: .12em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; }
+  .muted { color: #64748b; }
+  .small { font-size: 9pt; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 9.5pt; }
+  th { background: #f1f5f9; text-align: left; font-weight: 600; color: #334155; padding: 6px 8px; border-bottom: 1px solid #cbd5e1; }
+  td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  tr.total td { font-weight: 700; background: #fffbeb; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .box { border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 12px; }
+  .box.amber { border-color: #fcd34d; background: #fffbeb; }
+  .box.green { border-color: #86efac; background: #f0fdf4; }
+  .box.slate { background: #f8fafc; }
+  .kpi { font-size: 18pt; font-weight: 700; color: #0f172a; }
+  .label { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .08em; color: #64748b; font-weight: 600; }
+  .pill { display: inline-block; font-size: 8pt; font-weight: 700; padding: 1px 8px; border-radius: 999px; }
+  .pill.done { background: #dcfce7; color: #166534; }
+  .pill.eval { background: #e0e7ff; color: #3730a3; }
+  .pill.idea { background: #f1f5f9; color: #475569; }
+  .flow { display: flex; align-items: stretch; gap: 6px; margin: 8px 0 12px; }
+  .flow .step { flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; font-size: 9pt; background: #f8fafc; }
+  .flow .arrow { align-self: center; color: #94a3b8; font-weight: 700; }
+  .bar { height: 12px; background: #f59e0b; border-radius: 3px; display: inline-block; vertical-align: middle; }
+  .bar.blue { background: #334155; }
+  .note { font-size: 8.5pt; color: #64748b; }
+  .avoid { page-break-inside: avoid; }
+  .compact { font-size: 9.6pt; }
+  .compact td, .compact th { padding: 3.5px 8px; }
+  .compact h3 { margin: 10px 0 4px; }
+  .compact table { margin: 4px 0 8px; }
+</style>
+</head>
+<body>
+
+<!-- PORTADA -->
+<section class="page cover">
+  <div>
+    <div class="band">
+      <span class="tag">Documento para socios comerciales</span>
+      <h1 style="margin-top:18px">ATAR — Plan de monetización</h1>
+      <p>Cómo gana dinero la plataforma: comisión por venta, planes de posicionamiento y nuevas líneas de ingreso. Qué ya está implementado, qué evaluamos y cuánto puede rendir.</p>
+    </div>
+    <div class="grid3" style="margin-top:22px">
+      <div class="box amber"><div class="label">Implementado</div><div class="kpi">1% por venta</div><p class="small">Comisión de ATAR sumada al precio de cada cotización. Más 0,5% o 1% para el vendedor.</p></div>
+      <div class="box amber"><div class="label">Implementado</div><div class="kpi">3 planes</div><p class="small">Posicionamiento pago: Visible USD 49, Destacado USD 149 y Líder USD 349 por mes.</p></div>
+      <div class="box"><div class="label">Evaluado</div><div class="kpi">CRM pago</div><p class="small">Herramientas de ventas para la empresa y sus vendedores. Propuesta, precios y momento sugerido.</p></div>
+    </div>
+  </div>
+  <div class="muted small">
+    <p><strong>Contenido.</strong> 1. Resumen ejecutivo · 2. Comisión por venta · 3. Planes de posicionamiento · 4. Control y transparencia · 5. CRM pago (evaluación) · 6. Otras líneas de ingreso · 7. Proyección con escenarios · 8. Riesgos y mitigaciones · 9. Hoja de ruta y métricas.</p>
+    <p>Diciembre 2026. Las cifras de la sección 7 son <strong>supuestos explícitos</strong>, no datos históricos: sirven para ordenar la discusión y deben recalibrarse con los primeros meses de operación real.</p>
+  </div>
+</section>
+
+<!-- 1. RESUMEN -->
+<section class="page">
+  <h2>1. Resumen ejecutivo</h2>
+  <p>ATAR conecta a compradores (productores y empresas) con proveedores y sus vendedores. La compradora habla con ATARIA, la asistente con IA: arma el pedido y le recomienda 5 proveedores que venden lo que necesita. El trato después es directo entre el vendedor y el cliente, por chat, dentro de la plataforma.</p>
+  <p>Esto nos pone en el medio de la transacción en dos lugares que valen dinero:</p>
+  <ul>
+    <li><strong>El cierre de la venta.</strong> Cada cotización pasa por ATAR. Cobramos un <strong>1% de la operación</strong> y le damos al vendedor que la atendió un 0,5% o 1%. Las dos comisiones se suman al precio que ve el cliente, así el proveedor no resigna margen.</li>
+    <li><strong>La atención del comprador.</strong> Las 5 recomendaciones de ATARIA y el directorio son la vidriera. Vendemos <strong>posicionamiento</strong> en tres planes mensuales, siempre identificado como «Destacado» y solo cuando el proveedor vende lo que se pidió.</li>
+  </ul>
+  <div class="grid2 avoid" style="margin-top:12px">
+    <div class="box green">
+      <div class="label">Ya funcionando en la plataforma</div>
+      <ul class="small" style="margin-top:6px">
+        <li>Desglose automático en la cotización: neto, + ATAR, + vendedor, = precio al cliente.</li>
+        <li>La comisión de ATAR se genera al concretarse la venta y se factura en la liquidación mensual, como hasta ahora.</li>
+        <li>Comisión del vendedor registrada por operación; la empresa la marca como pagada.</li>
+        <li>Planes de posicionamiento contratables desde el panel, cobrados en la misma liquidación.</li>
+        <li>Panel de ATAR con cada operación: comprador, proveedor, vendedor, neto, comisiones, estado de cobro, planes e ingresos.</li>
+      </ul>
+    </div>
+    <div class="box slate">
+      <div class="label">Escenario base (supuestos, mes 12)</div>
+      <p style="margin-top:6px"><span class="kpi">≈ USD 12.200</span> <span class="muted">por mes</span></p>
+      <p class="small">Con 80 proveedores activos, 4 ventas por mes cada uno, ticket de USD 3.500 y 10% de los proveedores con plan. Año 1 acumulado ≈ USD 80.000 con crecimiento lineal. El conservador y el optimista están en la sección 7.</p>
+      <p class="small"><strong>Lo que mueve la aguja:</strong> el volumen concretado (GMV). La comisión explica ~90% del ingreso del escenario base; los planes suman recurrencia y previsibilidad.</p>
+    </div>
+  </div>
+  <h3>Decisiones tomadas</h3>
+  <table>
+    <tr><th>Tema</th><th>Decisión</th></tr>
+    <tr><td>Quién paga la comisión</td><td>Se suma al precio de la cotización. El proveedor carga su precio neto y el cliente ve neto + comisiones.</td></tr>
+    <tr><td>Cobro de ATAR</td><td>ATAR le factura su 1% al proveedor en la liquidación mensual y lo cobra por transferencia. Sin pasarela de pago por ahora.</td></tr>
+    <tr><td>Comisión del vendedor</td><td>La fija ATAR para toda la plataforma (0,5% o 1%) y la paga la empresa a su vendedor. ATAR la calcula y la muestra, pero no la cobra. Si atiende el dueño, no hay comisión de vendedor.</td></tr>
+    <tr><td>Posicionamiento</td><td>Sube al proveedor en ATARIA y en el directorio, siempre marcado como «Destacado». Como máximo 3 de las 5 recomendaciones son pagas.</td></tr>
+    <tr><td>Cobro de los planes</td><td>Cargo fijo mensual en la misma liquidación, por mes completo. Si en el mes se cambió de plan, se cobra el más alto.</td></tr>
+    <tr><td>Quién contrata</td><td>El dueño de la empresa. El vendedor ve los planes y puede «avisarle a su empresa».</td></tr>
+  </table>
+</section>
+
+<!-- 2. COMISIÓN -->
+<section class="page">
+  <h2>2. Comisión por venta <span class="pill done">Implementado</span></h2>
+  <h3>Cómo funciona</h3>
+  <div class="flow">
+    <div class="step"><strong>1. El vendedor cotiza</strong><br>Carga su precio neto por producto.</div><div class="arrow">→</div>
+    <div class="step"><strong>2. ATAR suma</strong><br>+1% ATAR y +0,5%/1% vendedor. Se congela en la cotización.</div><div class="arrow">→</div>
+    <div class="step"><strong>3. El cliente compra</strong><br>Ve un solo precio final y le paga al proveedor.</div><div class="arrow">→</div>
+    <div class="step"><strong>4. Venta concretada</strong><br>Se registran la comisión de ATAR y la del vendedor.</div><div class="arrow">→</div>
+    <div class="step"><strong>5. Liquidación mensual</strong><br>ATAR factura su 1% al proveedor. La empresa paga al vendedor.</div>
+  </div>
+  <h3>Ejemplo</h3>
+  <table class="avoid">
+    <tr><th>Concepto</th><th class="num">%</th><th class="num">Monto (ARS)</th><th>Quién lo recibe</th></tr>
+    <tr><td>Precio neto del proveedor (2.000 m × $1.000)</td><td class="num">—</td><td class="num">2.000.000</td><td>Proveedor</td></tr>
+    <tr><td>+ Servicio ATAR</td><td class="num">1%</td><td class="num">20.000</td><td>ATAR (liquidación mensual)</td></tr>
+    <tr><td>+ Comisión del vendedor</td><td class="num">1%</td><td class="num">20.000</td><td>Vendedor (se la paga la empresa)</td></tr>
+    <tr class="total"><td>Precio que paga el cliente</td><td class="num">2%</td><td class="num">2.040.000</td><td>Lo cobra el proveedor</td></tr>
+  </table>
+  <p class="small muted">El proveedor cobra $2.040.000, paga $20.000 a ATAR y $20.000 a su vendedor, y le quedan sus $2.000.000 netos. Para el proveedor es neutro; el costo lo absorbe el precio final (+2%).</p>
+
+  <h3>Por qué este diseño</h3>
+  <ul>
+    <li><strong>Sin fricción para el proveedor.</strong> No resigna margen: carga lo que quiere ganar y la plataforma suma el resto. Eso baja la resistencia a cotizar por ATAR.</li>
+    <li><strong>Alinea al vendedor con la plataforma.</strong> El vendedor gana más si la venta se hace por ATAR. Es el incentivo más fuerte contra la desintermediación (cerrar «por afuera»).</li>
+    <li><strong>Transparente y auditable.</strong> Cada cotización guarda el neto, los % y los montos del momento. Si mañana cambiamos el %, las cotizaciones anteriores no se alteran.</li>
+    <li><strong>Reutiliza lo que ya existe.</strong> Las reglas versionadas, la liquidación, el pago por transferencia con comprobante y la validación de ATAR, los recordatorios de vencimiento y la conciliación ya estaban en producción.</li>
+  </ul>
+  <h3>Tasas de mercado (referencia)</h3>
+  <p>En los marketplaces B2B de insumos, el take rate suele ir de 1% a 5% según el rubro y el servicio. Los marketplaces masivos B2C cobran entre 10% y 15%. Un 1% para ATAR (2% en total con el vendedor) es bajo y defendible en rubros de ticket alto y margen ajustado como el agro. Deja margen para subir a 1,5% o 2% más adelante, en categorías donde ATAR aporte más (logística, financiación).</p>
+  <div class="box amber small avoid"><strong>Palanca configurable.</strong> El % de ATAR se maneja con las reglas de facturación: puede ser global, por moneda o por empresa, y versionado con vigencia. El % del vendedor (0,5% o 1%) se cambia desde el panel de ATAR. Así podemos hacer promociones de lanzamiento (por ejemplo, 0% los primeros 3 meses para un proveedor ancla) sin tocar código.</div>
+</section>
+
+<!-- 3. POSICIONAMIENTO -->
+<section class="page">
+  <h2>3. Planes de posicionamiento <span class="pill done">Implementado</span></h2>
+  <p>Al final del menú del proveedor hay un llamado comercial: «¿Querés aparecer entre las primeras opciones?». Lleva a la página de planes. Los precios, los textos y la disponibilidad se editan desde el panel de ATAR.</p>
+  <table class="avoid">
+    <tr><th>Plan</th><th class="num">USD / mes</th><th>Qué incluye</th><th>Para quién</th></tr>
+    <tr><td><strong>Visible</strong></td><td class="num">49</td><td>Etiqueta «Destacado». Aparece antes que los proveedores sin plan en el directorio. ATARIA lo prefiere cuando hay empate.</td><td>Pymes que recién llegan y quieren presencia.</td></tr>
+    <tr><td><strong>Destacado</strong></td><td class="num">149</td><td>Todo lo de Visible, más prioridad en las 5 recomendaciones de ATARIA cuando vende lo pedido, y aparece por encima de Visible.</td><td>Proveedores regionales que quieren volumen.</td></tr>
+    <tr><td><strong>Líder</strong></td><td class="num">349</td><td>Todo lo de Destacado, más los primeros lugares en las recomendaciones de sus rubros y el primer lugar en el directorio.</td><td>Distribuidores grandes y marcas.</td></tr>
+  </table>
+  <h3>Reglas de neutralidad (protegen la confianza del comprador)</h3>
+  <ul>
+    <li>Un plan <strong>nunca</strong> hace aparecer a un proveedor que no vende lo pedido. Primero se filtra por relevancia y después se ordena.</li>
+    <li>Como máximo <strong>3 de las 5</strong> recomendaciones pueden ser pagas. El resto es orgánico (cercanía, precio, calificación).</li>
+    <li>Siempre van marcados como <strong>«★ Destacado»</strong>.</li>
+  </ul>
+  <h3>Cobro</h3>
+  <p>Es un cargo fijo en la liquidación mensual, junto con las comisiones, y se paga por transferencia. Se cobra el mes completo en que el plan estuvo activo. Si en el mes se cambió de plan, se cobra el más alto. Cada contratación, cambio o cancelación queda en el registro de auditoría y le avisa al equipo de ATAR.</p>
+  <h3>Racional de precios</h3>
+  <ul>
+    <li><strong>Anclaje en tres niveles:</strong> el plan del medio se muestra como «El más elegido». Es el que esperamos vender más.</li>
+    <li><strong>Precio en USD</strong> para protegerse de la inflación. La liquidación se emite en la moneda del plan.</li>
+    <li><strong>Retorno simple para el proveedor:</strong> con una sola venta extra de USD 3.000 por mes con 15% de margen (USD 450), el plan Destacado se paga solo tres veces.</li>
+    <li>Sugerimos un <strong>primer mes bonificado</strong> o un 20% de descuento por pago anual. Hoy se puede hacer con un ajuste en la liquidación; automatizarlo es un trabajo menor.</li>
+  </ul>
+  <div class="box slate small avoid"><strong>Supuesto de mezcla</strong> (para la proyección): 50% Visible, 35% Destacado y 15% Líder. Ingreso promedio ≈ <strong>USD 129 por proveedor con plan por mes</strong>.</div>
+</section>
+
+<!-- 4. CONTROL -->
+<section class="page">
+  <h2>4. Control y transparencia para los dueños de ATAR</h2>
+  <p>En el panel de ATAR hay una sección nueva, <strong>Monetización</strong>, con todo lo que pasa en la plataforma:</p>
+  <div class="grid2">
+    <div class="box">
+      <div class="label">Indicadores</div>
+      <ul class="small" style="margin-top:6px">
+        <li>GMV: ventas concretadas, a precio de cliente.</li>
+        <li>Comisión de ATAR generada, cobrada y proyectada (adjudicadas que todavía no se concretaron).</li>
+        <li>Volumen cotizado.</li>
+        <li>Comisiones de vendedores, pendientes y pagadas.</li>
+        <li>Ingreso recurrente por planes (MRR), empresas con plan y lo ya facturado.</li>
+      </ul>
+    </div>
+    <div class="box">
+      <div class="label">Operación por operación</div>
+      <ul class="small" style="margin-top:6px">
+        <li>Pedido, comprador, proveedor y <strong>qué vendedor la atendió</strong>.</li>
+        <li>Neto, % y monto de ATAR, % y monto del vendedor, precio al cliente.</li>
+        <li>Estado del pedido y de cada cobro (pendiente, liquidada, cobrada).</li>
+        <li>Filtros por fecha, etapa y búsqueda, y exportación a CSV para contabilidad.</li>
+      </ul>
+    </div>
+  </div>
+  <h3>Configuración desde el panel</h3>
+  <ul>
+    <li>% del vendedor (0,5% o 1%) para las cotizaciones nuevas.</li>
+    <li>Precio, textos y disponibilidad de cada plan, con un registro de cada cambio.</li>
+    <li>% de ATAR por regla versionada (global, por moneda o por empresa).</li>
+  </ul>
+  <h3>Lo que ve cada actor</h3>
+  <table>
+    <tr><th>Actor</th><th>Ve</th><th>Puede</th></tr>
+    <tr><td>Comprador</td><td>Un solo precio final por producto, y los proveedores con plan marcados como «Destacado».</td><td>Comprar como siempre.</td></tr>
+    <tr><td>Vendedor</td><td>El desglose al cotizar y sus comisiones (pendientes y pagadas).</td><td>Cotizar. Avisarle a su empresa que le interesa un plan.</td></tr>
+    <tr><td>Dueño del proveedor</td><td>Las comisiones de todos sus vendedores, su liquidación (comisión + plan) y sus planes.</td><td>Marcar comisiones pagadas. Contratar, cambiar o cancelar un plan. Pagar la liquidación.</td></tr>
+    <tr><td>ATAR</td><td>Todo lo anterior, de todas las empresas.</td><td>Configurar los %, los planes y las reglas. Generar y emitir liquidaciones y validar pagos.</td></tr>
+  </table>
+</section>
+
+<!-- 5. CRM -->
+<section class="page">
+  <h2>5. CRM pago <span class="pill eval">Evaluado, no implementado</span></h2>
+  <p>La plataforma ya tiene una base de CRM gratuita: el listado de clientes del vendedor con su historial de pedidos y notas, chats separados por vendedor, y pedidos con PDF. La pregunta es qué cobrar por encima de eso.</p>
+  <h3>Propuesta: «ATAR Ventas Pro»</h3>
+  <table>
+    <tr><th>Funcionalidad</th><th>Valor para el proveedor</th><th class="num">Esfuerzo</th></tr>
+    <tr><td>Embudo de oportunidades (pedido → cotizado → negociando → ganado o perdido) con motivo de pérdida</td><td>Saber dónde se le caen las ventas</td><td class="num">Medio</td></tr>
+    <tr><td>Recordatorios de recompra (ATARIA detecta cuándo un cliente vuelve a necesitar el insumo, por ejemplo en cada campaña)</td><td>Ventas recurrentes sin esfuerzo. Es el diferencial más fuerte.</td><td class="num">Medio</td></tr>
+    <tr><td>Historial de precios por cliente y producto, con alertas de margen</td><td>Cotizar más rápido y sin errores</td><td class="num">Bajo</td></tr>
+    <tr><td>Metas y tablero por vendedor (cotizado, ganado, comisión)</td><td>Gestionar al equipo comercial</td><td class="num">Bajo</td></tr>
+    <tr><td>Plantillas de cotización y respuestas rápidas</td><td>Ahorro de tiempo</td><td class="num">Bajo</td></tr>
+    <tr><td>Integración con WhatsApp y email, y exportación a sistemas contables</td><td>Centralizar la relación con el cliente</td><td class="num">Alto</td></tr>
+  </table>
+  <h3>Modelo de precio sugerido</h3>
+  <ul>
+    <li><strong>Freemium:</strong> lo actual queda gratis. Pro cuesta <strong>USD 19–29 por vendedor por mes</strong>, o un paquete de empresa de USD 99 por mes con hasta 5 vendedores.</li>
+    <li><strong>Incluido en el plan Líder</strong> para reforzar su valor y subir el ingreso promedio por cliente.</li>
+    <li>Se cobra en la misma liquidación mensual (el cargo fijo ya está construido).</li>
+  </ul>
+  <div class="grid2 avoid">
+    <div class="box green small"><strong>A favor</strong><ul style="margin-top:4px"><li>Ingreso recurrente que no depende de que se cierre cada venta.</li><li>Retención: los datos del proveedor quedan en ATAR y le cuesta irse.</li><li>Refuerza que las ventas se cierren dentro de la plataforma (menos desintermediación).</li></ul></div>
+    <div class="box small"><strong>En contra / riesgos</strong><ul style="margin-top:4px"><li>Compite con CRMs generalistas (HubSpot, Pipedrive) y con la planilla.</li><li>Necesita un volumen mínimo de operaciones para que el proveedor le vea valor.</li><li>Construir y mantener la versión completa lleva unas 6–8 semanas.</li></ul></div>
+  </div>
+  <p style="margin-top:10px"><strong>Recomendación:</strong> lanzarlo después de que la comisión y los planes tengan tracción, cuando haya unos 50 vendedores activos. Conviene empezar por las tres funciones de bajo esfuerzo más los recordatorios de recompra, que nadie más ofrece con la información de ATARIA. Antes de construir, validar la disposición a pagar con 10 proveedores, por ejemplo con una lista de espera.</p>
+</section>
+
+<!-- 6. OTRAS -->
+<section class="page">
+  <h2>6. Otras líneas de ingreso</h2>
+  <p>Ordenadas por la relación entre potencial y esfuerzo. Ninguna está implementada; son opciones para discutir.</p>
+  <table>
+    <tr><th>Línea</th><th>Cómo cobra</th><th>Potencial</th><th>Esfuerzo / riesgo</th><th>Cuándo</th></tr>
+    <tr><td><strong>Verificación de empresa</strong> (sello «Verificado»)</td><td>Pago único de USD 30–50 por revisar CUIT, constancias y referencias. Renovación anual.</td><td>Bajo–medio</td><td>Bajo. Ojo: el sello debe seguir siendo creíble, no comprado. Se cobra la revisión, no el resultado.</td><td>0–3 meses</td></tr>
+    <tr><td><strong>Onboarding asistido</strong> (carga de catálogo y precios)</td><td>Servicio único de USD 100–300</td><td>Bajo</td><td>Bajo. Acelera la oferta.</td><td>0–3 meses</td></tr>
+    <tr><td><strong>ATARIA Premium para compradores</strong></td><td>Suscripción para compradores grandes: comparativa histórica de precios, alertas, aprobaciones internas y múltiples usuarios.</td><td>Medio</td><td>Medio. No debe frenar la adopción gratuita de compradores.</td><td>6–12 meses</td></tr>
+    <tr><td><strong>Logística / fletes</strong></td><td>Comisión de 3–8% sobre el flete cotizado con transportistas asociados</td><td>Medio–alto</td><td>Medio–alto (operación y reclamos)</td><td>6–12 meses</td></tr>
+    <tr><td><strong>Financiación / factoring</strong> con socios financieros</td><td>Comisión por originación de 0,5–1,5% del monto financiado</td><td>Alto</td><td>Alto: regulatorio y riesgo de crédito (lo asume el socio)</td><td>12+ meses</td></tr>
+    <tr><td><strong>Pago dentro de la plataforma</strong> (cobro protegido)</td><td>Retener la comisión en el momento del pago, más una tasa por medio de pago</td><td>Alto: elimina la cobranza manual</td><td>Alto: integración, custodia de fondos, contracargos</td><td>12+ meses</td></tr>
+    <tr><td><strong>Reportes de mercado</strong> (precios de referencia anonimizados y agregados)</td><td>Suscripción para cámaras, industria y consultoras</td><td>Medio</td><td>Bajo técnico. Requiere volumen de datos y cuidar la confidencialidad.</td><td>12+ meses</td></tr>
+    <tr><td><strong>Publicidad por rubro</strong> (banners, newsletter)</td><td>CPM o paquete mensual</td><td>Bajo–medio</td><td>Se superpone con el posicionamiento y puede degradar la experiencia. No recomendado por ahora.</td><td>—</td></tr>
+    <tr><td><strong>Acceso a pedidos abiertos</strong> para proveedores no registrados</td><td>Pago por oportunidad (lead)</td><td>Medio</td><td>Medio. Compite con nuestra propuesta de valor gratuita.</td><td>A evaluar</td></tr>
+  </table>
+  <p class="small muted">Recomendación de foco: en los próximos 6 meses, comisión + posicionamiento + verificación paga + onboarding asistido. Son bajo esfuerzo, usan lo que ya existe y no dañan la confianza del comprador. CRM Pro y logística, en el segundo semestre. Financiación y pago en plataforma, con un socio y cuando el GMV lo justifique.</p>
+</section>
+
+<!-- 7. PROYECCIÓN -->
+<section class="page compact">
+  <h2>7. Proyección con escenarios</h2>
+  <p>Son supuestos, no datos: sirven para dimensionar. Todo está en USD; las operaciones en pesos se convierten al tipo de cambio de cada mes. Es el ingreso de ATAR <strong>al mes 12</strong>, cuando la base ya está construida. El acumulado del año asume un crecimiento lineal desde cero, es decir 6,5 veces el valor del mes 12.</p>
+  <h3>Supuestos</h3>
+  <table>
+    <tr><th>Variable</th><th class="num">Conservador</th><th class="num">Base</th><th class="num">Optimista</th></tr>
+    <tr><td>Proveedores activos (mes 12)</td><td class="num">40</td><td class="num">80</td><td class="num">150</td></tr>
+    <tr><td>Ventas concretadas por proveedor por mes</td><td class="num">2</td><td class="num">4</td><td class="num">6</td></tr>
+    <tr><td>Ticket promedio por operación (USD)</td><td class="num">2.000</td><td class="num">3.500</td><td class="num">5.000</td></tr>
+    <tr><td>Comisión ATAR</td><td class="num">1%</td><td class="num">1%</td><td class="num">1%</td></tr>
+    <tr><td>Proveedores con plan de posicionamiento</td><td class="num">5%</td><td class="num">10%</td><td class="num">15%</td></tr>
+    <tr><td>Ingreso promedio por plan (USD/mes)</td><td class="num">129</td><td class="num">129</td><td class="num">129</td></tr>
+    <tr><td>CRM Pro (si se lanza): adopción, a USD 49 promedio por empresa</td><td class="num">—</td><td class="num">—</td><td class="num">20%</td></tr>
+  </table>
+  <h3>Resultado al mes 12 (USD por mes)</h3>
+  <table>
+    <tr><th>Concepto</th><th class="num">Conservador</th><th class="num">Base</th><th class="num">Optimista</th></tr>
+    <tr><td>GMV mensual (ventas concretadas)</td><td class="num">160.000</td><td class="num">1.120.000</td><td class="num">4.500.000</td></tr>
+    <tr><td>Comisión ATAR (1%)</td><td class="num">1.600</td><td class="num">11.200</td><td class="num">45.000</td></tr>
+    <tr><td>Planes de posicionamiento</td><td class="num">258</td><td class="num">1.032</td><td class="num">2.903</td></tr>
+    <tr><td>CRM Pro</td><td class="num">—</td><td class="num">—</td><td class="num">1.470</td></tr>
+    <tr class="total"><td>Ingreso mensual ATAR</td><td class="num">1.858</td><td class="num">12.232</td><td class="num">49.373</td></tr>
+    <tr><td>Run-rate anual (× 12)</td><td class="num">22.300</td><td class="num">146.800</td><td class="num">592.500</td></tr>
+    <tr><td>Acumulado año 1 (crecimiento lineal)</td><td class="num">12.100</td><td class="num">79.500</td><td class="num">320.900</td></tr>
+    <tr><td class="muted">Comisión de vendedores generada (no es ingreso de ATAR; 1%)</td><td class="num muted">1.600</td><td class="num muted">11.200</td><td class="num muted">45.000</td></tr>
+  </table>
+  <h3>Composición del ingreso mensual (mes 12)</h3>
+  <table class="avoid">
+    <tr><th style="width:18%">Escenario</th><th>Comisión <span class="bar" style="width:10px"></span> · Planes y CRM <span class="bar blue" style="width:10px"></span></th><th class="num" style="width:16%">USD / mes</th></tr>
+    <tr><td>Conservador</td><td><span class="bar" style="width:3.6mm"></span><span class="bar blue" style="width:0.6mm"></span></td><td class="num">1.858</td></tr>
+    <tr><td>Base</td><td><span class="bar" style="width:25mm"></span><span class="bar blue" style="width:2.3mm"></span></td><td class="num">12.232</td></tr>
+    <tr><td>Optimista</td><td><span class="bar" style="width:100mm"></span><span class="bar blue" style="width:9.7mm"></span></td><td class="num">49.373</td></tr>
+  </table>
+  <h3>Sensibilidad (escenario base)</h3>
+  <ul class="small">
+    <li>Cada <strong>+1 venta por proveedor por mes</strong> suma ≈ USD 2.800 por mes.</li>
+    <li>Subir la comisión de ATAR de 1% a <strong>1,5%</strong> suma ≈ USD 5.600 por mes. El precio al cliente pasa de +2% a +2,5%.</li>
+    <li>Cada <strong>+5 puntos de adopción de planes</strong> suma ≈ USD 520 por mes.</li>
+    <li>Con un <strong>10% de mora o comisiones evadidas</strong>, el ingreso por comisión baja ≈ USD 1.100 por mes. Por eso importan las mitigaciones de la sección 8.</li>
+  </ul>
+</section>
+
+<!-- 8. RIESGOS -->
+<section class="page">
+  <h2>8. Riesgos y mitigaciones</h2>
+  <table>
+    <tr><th style="width:24%">Riesgo</th><th>Mitigación</th></tr>
+    <tr><td><strong>Desintermediación:</strong> el cliente y el proveedor cierran por afuera para evitar el 2%.</td><td>El vendedor gana su comisión solo si la venta es por ATAR, así que es nuestro aliado. El costo es bajo (2%). El historial, el PDF de pedido, las calificaciones y los recordatorios de recompra le dan valor a quedarse adentro. A futuro, el pago en plataforma.</td></tr>
+    <tr><td><strong>Precio final +2%</strong> menos competitivo que comprar directo.</td><td>Es un porcentaje bajo frente a la variación normal de precios del rubro. ATARIA compara 5 opciones, lo que suele bajar el precio más que el 2%. Las promociones con 0% para proveedores ancla son configurables.</td></tr>
+    <tr><td><strong>Cobranza manual</strong> de la liquidación (transferencia).</td><td>Ya existen vencimientos, recordatorios automáticos, comprobantes y validación de ATAR. Siguiente paso: suspender el posicionamiento y la visibilidad de quien no paga.</td></tr>
+    <tr><td><strong>Neutralidad:</strong> que el comprador sienta que las recomendaciones están compradas.</td><td>Solo proveedores relevantes, como máximo 3 de 5 lugares pagos y siempre marcados como «Destacado». Medir la tasa de conversión de los destacados frente a los orgánicos.</td></tr>
+    <tr><td><strong>Conflicto dueño–vendedor</strong> por la comisión.</td><td>La regla es clara y la fija ATAR para todos (0,5% o 1%). Queda registro por operación y la empresa marca el pago, con trazabilidad para ambos.</td></tr>
+    <tr><td><strong>Inflación y tipo de cambio.</strong></td><td>Los planes van en USD. Las comisiones son porcentuales, en la moneda de la operación, y se liquidan por moneda.</td></tr>
+    <tr><td><strong>Fiscal:</strong> facturación de la comisión y tratamiento del precio con comisiones.</td><td>Validar con el contador cómo facturar el «servicio ATAR» al proveedor y cómo presenta el proveedor el precio con comisiones al cliente. El sistema ya separa neto y comisiones en cada cotización.</td></tr>
+  </table>
+</section>
+
+<!-- 9. ROADMAP -->
+<section class="page">
+  <h2>9. Hoja de ruta y métricas</h2>
+  <table>
+    <tr><th style="width:18%">Plazo</th><th>Acciones</th></tr>
+    <tr><td><strong>0–3 meses</strong></td><td>Activar la comisión y los planes con los proveedores actuales. Ofrecer un primer mes bonificado de plan a los primeros 20 proveedores. Lanzar la verificación paga y el onboarding asistido. Validar el esquema fiscal con el contador.</td></tr>
+    <tr><td><strong>3–6 meses</strong></td><td>Medir la conversión de los destacados y ajustar precios. Lista de espera de CRM Pro y entrevistas con 10 proveedores. Suspender beneficios ante deuda vencida. Analizar si conviene subir la comisión a 1,5% en las categorías con más valor agregado.</td></tr>
+    <tr><td><strong>6–12 meses</strong></td><td>Lanzar CRM Pro (primera versión con recordatorios de recompra). Piloto de logística con transportistas asociados. ATARIA Premium para compradores grandes.</td></tr>
+    <tr><td><strong>12+ meses</strong></td><td>Pago en plataforma y financiación con socios. Reportes de mercado.</td></tr>
+  </table>
+  <h3>Métricas a seguir (todas visibles en el panel de ATAR o derivables de él)</h3>
+  <div class="grid2">
+    <ul class="small">
+      <li><strong>GMV</strong> mensual y su crecimiento.</li>
+      <li><strong>Take rate efectivo:</strong> ingreso de ATAR sobre GMV.</li>
+      <li><strong>Tasa de concreción:</strong> concretadas sobre adjudicadas y sobre cotizadas.</li>
+      <li><strong>Cobranza:</strong> liquidado frente a cobrado, días de cobro y mora.</li>
+    </ul>
+    <ul class="small">
+      <li><strong>MRR</strong> de planes, adopción por plan y bajas (churn).</li>
+      <li><strong>Conversión</strong> de los destacados frente a los orgánicos en ATARIA.</li>
+      <li><strong>Vendedores activos</strong> y comisión promedio por vendedor.</li>
+      <li><strong>Desintermediación estimada:</strong> chats con intención de compra que no terminan en cotización.</li>
+    </ul>
+  </div>
+  <div class="box amber" style="margin-top:14px">
+    <p style="margin:0"><strong>Lo que pedimos a los socios:</strong> validar los supuestos de la sección 7 con su conocimiento del mercado (ticket promedio y frecuencia de compra por rubro), acordar los precios de lanzamiento de los planes y la promoción inicial, y definir quiénes serán los primeros proveedores ancla.</p>
+  </div>
+</section>
+
+</body>
+</html>

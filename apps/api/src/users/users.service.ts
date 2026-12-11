@@ -79,6 +79,10 @@ export class UsersService {
         type: true,
         logoUrl: true,
         updatedAt: true,
+        positioningSubscriptions: {
+          where: { status: 'ACTIVE' },
+          select: { plan: { select: { tier: true } } },
+        },
         supplierProfile: {
           select: {
             genericCode: true,
@@ -114,10 +118,17 @@ export class UsersService {
       }
     }
 
+    // Planes de posicionamiento: primero los de mayor plan, despues por nombre.
+    const tierOf = (company: (typeof companies)[number]) =>
+      Math.max(0, ...company.positioningSubscriptions.map((sub) => sub.plan.tier));
     return [...uniqueCompanies.values()]
-      .sort((left, right) => left.name.localeCompare(right.name, 'es'))
+      .sort(
+        (left, right) =>
+          tierOf(right) - tierOf(left) || left.name.localeCompare(right.name, 'es'),
+      )
       .map((company) => ({
         id: company.id,
+        featuredTier: tierOf(company),
         slug: slugifyCompanyName(company.name),
         name: company.name,
         city: company.city,

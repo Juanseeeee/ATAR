@@ -5,12 +5,17 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CompaniesService } from './companies.service';
 import { CreateCustomerNoteDto } from './dto/create-customer-note.dto';
+import { CreateSellerDto } from './dto/create-seller.dto';
+import { SellerInvitationsService } from './seller-invitations.service';
 import { UpdateSupplierProfileDto } from './dto/update-supplier-profile.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('companies')
 export class CompaniesController {
-  constructor(private readonly companiesService: CompaniesService) {}
+  constructor(
+    private readonly companiesService: CompaniesService,
+    private readonly sellerInvitations: SellerInvitationsService,
+  ) {}
 
   /** Empresas en las que trabaja el usuario (selector "Trabajando como"). */
   @Get('workspaces')
@@ -47,6 +52,26 @@ export class CompaniesController {
   @Get('metrics/overview')
   metricsOverview(@CurrentUser() user: AuthUser) {
     return this.companiesService.metricsOverview(user);
+  }
+
+  /** El dueño da de alta a un vendedor con su email (link para elegir contraseña). */
+  @Post('team/sellers')
+  createSeller(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateSellerDto,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.sellerInvitations.createSeller(user, dto, activeCompanyId);
+  }
+
+  /** Genera un link de alta nuevo para un vendedor que todavia no entro. */
+  @Post('team/:userId/invitation')
+  resendInvitation(
+    @CurrentUser() user: AuthUser,
+    @Param('userId') memberUserId: string,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.sellerInvitations.resendInvitation(user, memberUserId, activeCompanyId);
   }
 
   @Post('team/:userId/approve')

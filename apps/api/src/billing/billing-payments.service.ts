@@ -95,6 +95,8 @@ export class BillingPaymentsService {
           orderBy: { generatedAt: 'asc' },
         },
         adjustments: true,
+        // Cargos fijos del período (plan de posicionamiento).
+        charges: { orderBy: { createdAt: 'asc' } },
         payments: { omit: { receiptBase64: true }, orderBy: { createdAt: 'desc' } },
       },
     });

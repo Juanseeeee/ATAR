@@ -144,6 +144,7 @@ enum NotificationType {
   BILLING_SETTLEMENT_OVERDUE
   BILLING_PAYMENT_CONFIRMED
   BILLING_PAYMENT_REJECTED
+  POSITIONING_UPDATED
 }
 
 enum NotificationEmailStatus {
@@ -173,69 +174,86 @@ enum RequestCatalogInputType {
 }
 
 model User {
-  id           String       @id @default(cuid())
-  email        String       @unique
-  passwordHash String
-  firstName    String
-  lastName     String
-  status       UserStatus   @default(ACTIVE)
-  memberships  Membership[]
-  notifications Notification[]
-  pushEndpoints PushEndpoint[]
-  assignedRequests  RequestAssignment[] @relation("SellerAssignments")
-  assignmentsMade   RequestAssignment[] @relation("AssignedByUser")
-  representationRequests  RepresentationRequest[] @relation("SellerRepresentation")
-  representationRequestsSent RepresentationRequest[] @relation("RepresentationCreatedBy")
+  id                             String                  @id @default(cuid())
+  email                          String                  @unique
+  passwordHash                   String
+  firstName                      String
+  lastName                       String
+  status                         UserStatus              @default(ACTIVE)
+  memberships                    Membership[]
+  notifications                  Notification[]
+  pushEndpoints                  PushEndpoint[]
+  assignedRequests               RequestAssignment[]     @relation("SellerAssignments")
+  assignmentsMade                RequestAssignment[]     @relation("AssignedByUser")
+  representationRequests         RepresentationRequest[] @relation("SellerRepresentation")
+  representationRequestsSent     RepresentationRequest[] @relation("RepresentationCreatedBy")
   representationRequestsAnswered RepresentationRequest[] @relation("RepresentationRespondedBy")
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  createdAt                      DateTime                @default(now())
+  updatedAt                      DateTime                @updatedAt
+  sellerCommissions              SellerCommission[]
+  sellerInvitations              SellerInvitation[]      @relation("InvitedSeller")
+  sellerInvitationsSent          SellerInvitation[]      @relation("InvitationCreator")
 }
 
 model Company {
-  id              String          @id @default(cuid())
-  name            String
-  /** Razon social (puede diferir del nombre de fantasia). */
-  legalName       String?
-  /** CUIT (sin formato o con guiones, segun lo cargue el usuario). */
-  taxId           String?
-  /** Condicion frente al IVA: Responsable Inscripto / Monotributo / Exento. */
-  taxCondition    String?
-  /** Logo de la empresa. Vive aca y no en SupplierProfile porque tambien lo
-      usan las compradoras (chat, selector de empresa, listados). */
-  logoUrl         String?
-  type            CompanyType
-  country         String          @default("AR")
-  city            String?
-  /** Ubicacion elegida de la lista oficial de localidades (Georef). Sirve
-      para ordenar proveedores por cercania. */
-  province        String?
-  localityId      String?
-  latitude        Float?
-  longitude       Float?
-  memberships     Membership[]
-  supplierProfile SupplierProfile?
-  requests        Request[]       @relation("BuyerRequests")
-  quotes          Quote[]         @relation("SupplierQuotes")
-  requestAssignments RequestAssignment[] @relation("SupplierAssignments")
-  requestTargets  RequestTargetSupplier[] @relation("RequestTargets")
-  representationRequests RepresentationRequest[]
-  billingCommissions BillingCommission[]
-  billingSettlements BillingSettlement[]
-  referencePrices SupplierReferencePrice[]
-  ratingsReceived SupplierRating[] @relation("RatingsReceived")
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  id                       String                    @id @default(cuid())
+  name                     String
+  /**
+   * Razon social (puede diferir del nombre de fantasia).
+   */
+  legalName                String?
+  /**
+   * CUIT (sin formato o con guiones, segun lo cargue el usuario).
+   */
+  taxId                    String?
+  /**
+   * Condicion frente al IVA: Responsable Inscripto / Monotributo / Exento.
+   */
+  taxCondition             String?
+  /**
+   * Logo de la empresa. Vive aca y no en SupplierProfile porque tambien lo
+   * usan las compradoras (chat, selector de empresa, listados).
+   */
+  logoUrl                  String?
+  type                     CompanyType
+  country                  String                    @default("AR")
+  city                     String?
+  /**
+   * Ubicacion elegida de la lista oficial de localidades (Georef). Sirve
+   * para ordenar proveedores por cercania.
+   */
+  province                 String?
+  localityId               String?
+  latitude                 Float?
+  longitude                Float?
+  memberships              Membership[]
+  supplierProfile          SupplierProfile?
+  requests                 Request[]                 @relation("BuyerRequests")
+  quotes                   Quote[]                   @relation("SupplierQuotes")
+  requestAssignments       RequestAssignment[]       @relation("SupplierAssignments")
+  requestTargets           RequestTargetSupplier[]   @relation("RequestTargets")
+  representationRequests   RepresentationRequest[]
+  billingCommissions       BillingCommission[]
+  billingSettlements       BillingSettlement[]
+  referencePrices          SupplierReferencePrice[]
+  ratingsReceived          SupplierRating[]          @relation("RatingsReceived")
+  createdAt                DateTime                  @default(now())
+  updatedAt                DateTime                  @updatedAt
+  sellerCommissions        SellerCommission[]
+  positioningSubscriptions PositioningSubscription[]
+  sellerInvitations        SellerInvitation[]
+  billingCharges           BillingCharge[]
 }
 
 model Membership {
-  id         String         @id @default(cuid())
-  userId     String
-  companyId  String
-  role       MembershipRole
-  isPrimary  Boolean        @default(false)
-  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  createdAt  DateTime       @default(now())
+  id        String         @id @default(cuid())
+  userId    String
+  companyId String
+  role      MembershipRole
+  isPrimary Boolean        @default(false)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdAt DateTime       @default(now())
 
   @@unique([userId, companyId, role])
   @@index([companyId])
@@ -277,47 +295,51 @@ model RepresentationRequest {
 // pasa por el chat interno de la plataforma, que deja registro de la
 // conversacion asociada a la solicitud.
 model SupplierProfile {
-  id               String   @id @default(cuid())
-  companyId        String   @unique
+  id               String        @id @default(cuid())
+  companyId        String        @unique
   genericCode      String?
   supplierRole     SupplierRole?
   leadTimeDays     Int?
   minimumOrder     Float?
   logisticsSummary String?
   financingSummary String?
-  /** Validado por el equipo de ATAR: habilita el sello en la ficha. */
-  isVerified       Boolean  @default(false)
+  /**
+   * Validado por el equipo de ATAR: habilita el sello en la ficha.
+   */
+  isVerified       Boolean       @default(false)
   about            String?
   foundedYear      Int?
-  /** Rango, no numero exacto: "51 - 200". */
+  /**
+   * Rango, no numero exacto: "51 - 200".
+   */
   employeeRange    String?
   certifications   String[]
   mainProducts     String[]
   capabilities     String[]
   categories       String[]
-  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 }
 
 model RequestCatalogCategory {
-  id             String                    @id @default(cuid())
-  label          String                    @unique
+  id             String                @id @default(cuid())
+  label          String                @unique
   subtitle       String?
   imageSrc       String?
   imageClassName String?
   searchKeywords String[]
-  sortOrder      Int                       @default(0)
-  isActive       Boolean                   @default(true)
+  sortOrder      Int                   @default(0)
+  isActive       Boolean               @default(true)
   fields         RequestCatalogField[]
-  createdAt      DateTime                  @default(now())
-  updatedAt      DateTime                  @updatedAt
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
 
   @@index([isActive, sortOrder])
 }
 
 model RequestCatalogField {
-  id          String                  @id @default(cuid())
+  id          String                   @id @default(cuid())
   categoryId  String
   key         String
   label       String
@@ -325,56 +347,58 @@ model RequestCatalogField {
   options     String[]
   placeholder String?
   helper      String?
-  required    Boolean                 @default(false)
-  fullWidth   Boolean                 @default(false)
+  required    Boolean                  @default(false)
+  fullWidth   Boolean                  @default(false)
   inputType   RequestCatalogInputType?
-  sortOrder   Int                     @default(0)
-  isActive    Boolean                 @default(true)
-  category    RequestCatalogCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  createdAt   DateTime                @default(now())
-  updatedAt   DateTime                @updatedAt
+  sortOrder   Int                      @default(0)
+  isActive    Boolean                  @default(true)
+  category    RequestCatalogCategory   @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
 
   @@unique([categoryId, key])
   @@index([categoryId, isActive, sortOrder])
 }
 
 model Request {
-  id             String        @id @default(cuid())
-  buyerCompanyId String
-  awardedQuoteId String?       @unique
-  title          String
-  productName    String?
-  description    String
-  category       String
-  quantityRequested Int?
-  referenceUnitPrice Float?
-  estimatedTotalCost Float?
+  id                    String                  @id @default(cuid())
+  buyerCompanyId        String
+  awardedQuoteId        String?                 @unique
+  title                 String
+  productName           String?
+  description           String
+  category              String
+  quantityRequested     Int?
+  referenceUnitPrice    Float?
+  estimatedTotalCost    Float?
   preferredSupplierName String?
-  status         RequestStatus @default(DRAFT)
-  privateRequest Boolean       @default(false)
-  dueDate        DateTime?
+  status                RequestStatus           @default(DRAFT)
+  privateRequest        Boolean                 @default(false)
+  dueDate               DateTime?
   // Entrega estructurada (antes se aplanaba dentro de `description` y se
   // re-parseaba por regex). Todo opcional: la UI muestra lo que este cargado.
-  deliveryMode        String?   // asap | exact | range
-  deliveryAddress     String?
-  deliveryCity        String?
-  deliveryProvince    String?
-  deliveryContactName String?
-  deliveryPhone       String?
-  deliverySchedule    String?
-  deliveryNotes       String?
-  buyerCompany   Company       @relation("BuyerRequests", fields: [buyerCompanyId], references: [id], onDelete: Cascade)
-  awardedQuote   Quote?        @relation("AwardedRequestQuote", fields: [awardedQuoteId], references: [id])
-  conversations  Conversation[]
-  events         RequestEvent[]
-  order          PurchaseOrder?
-  quotes         Quote[]       @relation("RequestQuotes")
-  assignments    RequestAssignment[]
-  items          RequestItem[]
-  targetSuppliers RequestTargetSupplier[]
-  billingCommissions BillingCommission[]
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  deliveryMode          String? // asap | exact | range
+  deliveryAddress       String?
+  deliveryCity          String?
+  deliveryProvince      String?
+  deliveryContactName   String?
+  deliveryPhone         String?
+  deliverySchedule      String?
+  deliveryNotes         String?
+  buyerCompany          Company                 @relation("BuyerRequests", fields: [buyerCompanyId], references: [id], onDelete: Cascade)
+  awardedQuote          Quote?                  @relation("AwardedRequestQuote", fields: [awardedQuoteId], references: [id])
+  conversations         Conversation[]
+  events                RequestEvent[]
+  order                 PurchaseOrder?
+  quotes                Quote[]                 @relation("RequestQuotes")
+  assignments           RequestAssignment[]
+  items                 RequestItem[]
+  targetSuppliers       RequestTargetSupplier[]
+  billingCommissions    BillingCommission[]
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
+
+  sellerCommission SellerCommission?
 
   @@index([buyerCompanyId])
   @@index([status])
@@ -422,28 +446,40 @@ model RequestAssignment {
 }
 
 model Quote {
-  id                String      @id @default(cuid())
-  requestId         String
-  supplierCompanyId String
-  amount            Float?
-  currency          String      @default("ARS")
-  leadTimeDays      Int?
-  paymentTerms      String?
+  id                 String              @id @default(cuid())
+  requestId          String
+  supplierCompanyId  String
+  amount             Float?
+  currency           String              @default("ARS")
+  leadTimeDays       Int?
+  paymentTerms       String?
   // Validez de la oferta y pedido mínimo, estructurados (antes iban como texto
   // libre dentro de technicalComment y no se podían comparar ni vencer).
-  validUntil        DateTime?
-  minimumOrder      Float?
-  technicalComment  String?
-  status            QuoteStatus @default(DRAFT)
-  awardedForRequest Request?    @relation("AwardedRequestQuote")
-  conversations     Conversation[]
-  items             QuoteItem[]
-  revisions         QuoteRevision[]
+  validUntil         DateTime?
+  minimumOrder       Float?
+  technicalComment   String?
+  status             QuoteStatus         @default(DRAFT)
+  awardedForRequest  Request?            @relation("AwardedRequestQuote")
+  conversations      Conversation[]
+  items              QuoteItem[]
+  revisions          QuoteRevision[]
   billingCommissions BillingCommission[]
-  request           Request     @relation("RequestQuotes", fields: [requestId], references: [id], onDelete: Cascade)
-  supplierCompany   Company     @relation("SupplierQuotes", fields: [supplierCompanyId], references: [id], onDelete: Cascade)
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
+  request            Request             @relation("RequestQuotes", fields: [requestId], references: [id], onDelete: Cascade)
+  supplierCompany    Company             @relation("SupplierQuotes", fields: [supplierCompanyId], references: [id], onDelete: Cascade)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  // Comisiones sumadas al precio (ver docs/billing/README.md §13). `amount` y
+  // QuoteItem.unitPrice son lo que paga el cliente; el neto es lo que cargo el
+  // vendedor. Null en cotizaciones anteriores al modelo (sin recargo).
+  netAmount          Float?
+  platformFeePercent Float?
+  sellerFeePercent   Float?
+  platformFeeAmount  Float?
+  sellerFeeAmount    Float?
+  // Vendedor a cargo de la venta (cobra la comision de vendedor).
+  sellerUserId       String?
+  sellerCommission   SellerCommission?
 
   @@index([requestId])
   @@index([supplierCompanyId])
@@ -501,7 +537,7 @@ model QuoteItem {
   id            String                @id @default(cuid())
   quoteId       String
   requestItemId String
-  availability  QuoteItemAvailability  @default(QUOTED)
+  availability  QuoteItemAvailability @default(QUOTED)
   // Null cuando el producto no esta disponible. Para ALTERNATIVE es el precio
   // del reemplazo ofrecido.
   unitPrice     Float?
@@ -511,6 +547,9 @@ model QuoteItem {
   requestItem   RequestItem           @relation(fields: [requestItemId], references: [id], onDelete: Cascade)
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
+
+  // Precio unitario neto que cargo el vendedor (unitPrice es el del cliente).
+  netUnitPrice Float?
 
   @@unique([quoteId, requestItemId])
   @@index([quoteId])
@@ -545,43 +584,43 @@ model PurchaseOrder {
 }
 
 model Conversation {
-  id                 String                  @id @default(cuid())
-  requestId          String?
-  quoteId            String?
-  contextType        ConversationContextType
-  contextTitle       String
-  buyerCompanyId     String
-  supplierCompanyId  String
-  lastMessageAt      DateTime?
-  request            Request?                @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  quote              Quote?                  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
-  messages           ConversationMessage[]
-  createdAt          DateTime                @default(now())
-  updatedAt          DateTime                @updatedAt
+  id                String                  @id @default(cuid())
+  requestId         String?
+  quoteId           String?
+  contextType       ConversationContextType
+  contextTitle      String
+  buyerCompanyId    String
+  supplierCompanyId String
+  lastMessageAt     DateTime?
+  request           Request?                @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  quote             Quote?                  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  messages          ConversationMessage[]
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
 
+  @@unique([quoteId, supplierCompanyId])
   @@index([buyerCompanyId, lastMessageAt])
   @@index([supplierCompanyId, lastMessageAt])
   @@index([requestId])
   @@index([quoteId])
-  @@unique([quoteId, supplierCompanyId])
 }
 
 model ConversationMessage {
-  id                     String         @id @default(cuid())
-  conversationId         String
-  senderUserId           String
-  senderRole             MembershipRole
-  senderCompanyName      String?
-  body                   String
-  attachmentName         String?
-  attachmentMimeType     String?
-  attachmentSize         Int?
-  attachmentBase64       String?
+  id                        String         @id @default(cuid())
+  conversationId            String
+  senderUserId              String
+  senderRole                MembershipRole
+  senderCompanyName         String?
+  body                      String
+  attachmentName            String?
+  attachmentMimeType        String?
+  attachmentSize            Int?
+  attachmentBase64          String?
   emailNotificationQueuedAt DateTime?
-  buyerReadAt            DateTime?
-  supplierReadAt         DateTime?
-  conversation           Conversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  createdAt              DateTime       @default(now())
+  buyerReadAt               DateTime?
+  supplierReadAt            DateTime?
+  conversation              Conversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdAt                 DateTime       @default(now())
 
   @@index([conversationId, createdAt])
 }
@@ -644,12 +683,12 @@ enum CommissionType {
 }
 
 enum CommissionStatus {
-  PENDING    // identificada al cerrar la operacion
-  CONFIRMED  // confirmada (lista para liquidar)
-  INVOICED   // incluida en una liquidacion
+  PENDING // identificada al cerrar la operacion
+  CONFIRMED // confirmada (lista para liquidar)
+  INVOICED // incluida en una liquidacion
   PAID
-  VOID       // anulada (antes de liquidar)
-  ADJUSTED   // corregida via ajuste
+  VOID // anulada (antes de liquidar)
+  ADJUSTED // corregida via ajuste
 }
 
 enum BillingPeriodStatus {
@@ -696,25 +735,25 @@ enum BillingAdjustmentType {
 // Regla de comision, versionada. Cambiar el % crea una nueva version vigente;
 // las comisiones ya calculadas conservan su snapshot (no se recalculan).
 model BillingRule {
-  id             String         @id @default(cuid())
-  version        Int            @default(1)
-  label          String
-  payer          BillingPayer   @default(SUPPLIER)
-  commissionType CommissionType @default(SUCCESS_FEE)
-  ratePercent    Float?         // 1.0 = 1%
-  fixedAmount    Float?
-  minAmount      Float?
-  maxAmount      Float?
-  currency       String?        // null = aplica a todas las monedas
-  scopeCompanyId String?        // null = global
-  scopeCategory  String?
-  effectiveFrom  DateTime       @default(now())
-  effectiveTo    DateTime?
-  isActive       Boolean        @default(true)
+  id              String              @id @default(cuid())
+  version         Int                 @default(1)
+  label           String
+  payer           BillingPayer        @default(SUPPLIER)
+  commissionType  CommissionType      @default(SUCCESS_FEE)
+  ratePercent     Float? // 1.0 = 1%
+  fixedAmount     Float?
+  minAmount       Float?
+  maxAmount       Float?
+  currency        String? // null = aplica a todas las monedas
+  scopeCompanyId  String? // null = global
+  scopeCategory   String?
+  effectiveFrom   DateTime            @default(now())
+  effectiveTo     DateTime?
+  isActive        Boolean             @default(true)
   createdByUserId String?
-  commissions    BillingCommission[]
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  commissions     BillingCommission[]
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
 
   @@index([isActive, effectiveFrom])
   @@index([scopeCompanyId])
@@ -723,23 +762,23 @@ model BillingRule {
 // Comision de UNA operacion. unique(requestId, commissionType) => 1 operacion
 // genera 0 o 1 comision principal (idempotencia).
 model BillingCommission {
-  id                  String           @id @default(cuid())
-  companyId           String           // empresa que PAGA (segun payer)
+  id                  String             @id @default(cuid())
+  companyId           String // empresa que PAGA (segun payer)
   requestId           String
   quoteId             String
   ruleId              String
   ruleVersion         Int
-  commissionType      CommissionType   @default(SUCCESS_FEE)
+  commissionType      CommissionType     @default(SUCCESS_FEE)
   payer               BillingPayer
   baseAmount          Float
   ratePercentSnapshot Float?
   fixedAmountSnapshot Float?
   commissionAmount    Float
   currency            String
-  status              CommissionStatus @default(PENDING)
+  status              CommissionStatus   @default(PENDING)
   periodId            String?
   settlementId        String?
-  generatedAt         DateTime         @default(now())
+  generatedAt         DateTime           @default(now())
   confirmedAt         DateTime?
   voidedAt            DateTime?
   paidAt              DateTime?
@@ -780,32 +819,35 @@ model BillingPeriod {
 // Liquidacion de una empresa en un periodo y moneda. Unidad que la empresa ve
 // y paga. unique(periodId, companyId, currency) => re-ejecutar no duplica.
 model BillingSettlement {
-  id               String           @id @default(cuid())
-  periodId         String
-  companyId        String
-  currency         String
-  payer            BillingPayer
-  operationsCount  Int              @default(0)
-  baseTotal        Float            @default(0)
-  commissionTotal  Float            @default(0)
-  adjustmentsTotal Float            @default(0)
-  grandTotal       Float            @default(0)
-  status           SettlementStatus @default(DRAFT)
-  documentNumber   String           @unique
-  issuedAt         DateTime?
-  dueAt            DateTime?
-  paidAt           DateTime?
-  voidedAt         DateTime?
+  id                String              @id @default(cuid())
+  periodId          String
+  companyId         String
+  currency          String
+  payer             BillingPayer
+  operationsCount   Int                 @default(0)
+  baseTotal         Float               @default(0)
+  commissionTotal   Float               @default(0)
+  adjustmentsTotal  Float               @default(0)
+  grandTotal        Float               @default(0)
+  status            SettlementStatus    @default(DRAFT)
+  documentNumber    String              @unique
+  issuedAt          DateTime?
+  dueAt             DateTime?
+  paidAt            DateTime?
+  voidedAt          DateTime?
   // Dedupe de recordatorios (Fase 8): se setean una sola vez cuando se avisa.
   dueSoonNotifiedAt DateTime?
   overdueNotifiedAt DateTime?
-  period           BillingPeriod       @relation(fields: [periodId], references: [id], onDelete: Cascade)
-  company          Company             @relation(fields: [companyId], references: [id])
-  commissions      BillingCommission[]
-  adjustments      BillingAdjustment[]
-  payments         BillingPayment[]
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  period            BillingPeriod       @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  company           Company             @relation(fields: [companyId], references: [id])
+  commissions       BillingCommission[]
+  adjustments       BillingAdjustment[]
+  payments          BillingPayment[]
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  chargesTotal Float           @default(0)
+  charges      BillingCharge[]
 
   @@unique([periodId, companyId, currency])
   @@index([companyId, status])
@@ -815,19 +857,19 @@ model BillingSettlement {
 // Ajuste sobre una liquidacion/comision. Nunca se edita un monto historico:
 // toda correccion es un ajuste con trazabilidad.
 model BillingAdjustment {
-  id             String                @id @default(cuid())
-  settlementId   String
-  commissionId   String?
-  type           BillingAdjustmentType
-  amount         Float
-  currency       String
-  reason         String
-  note           String?
-  previousAmount Float?
-  newAmount      Float?
+  id              String                @id @default(cuid())
+  settlementId    String
+  commissionId    String?
+  type            BillingAdjustmentType
+  amount          Float
+  currency        String
+  reason          String
+  note            String?
+  previousAmount  Float?
+  newAmount       Float?
   createdByUserId String?
-  settlement     BillingSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
-  createdAt      DateTime          @default(now())
+  settlement      BillingSettlement     @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  createdAt       DateTime              @default(now())
 
   @@index([settlementId])
 }
@@ -856,22 +898,22 @@ model BillingPayment {
   confirmedAt        DateTime?
   rejectedAt         DateTime?
   metadata           Json?
-  settlement         BillingSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  settlement         BillingSettlement    @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
   @@index([settlementId, status])
 }
 
 // Idempotencia de webhooks: un mismo evento no se procesa dos veces.
 model BillingWebhookEvent {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   provider    String
   eventId     String
   payload     Json
-  status      String   @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | ERROR
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | IGNORED | ERROR
   processedAt DateTime?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   @@unique([provider, eventId])
 }
@@ -894,13 +936,15 @@ model BillingAuditLog {
 
 // Configuracion de negocio editable sin tocar codigo (fila unica, key = "default").
 model BillingSettings {
-  id                     String   @id @default("default")
-  isEnabled              Boolean  @default(true)
-  generationDayOfMonth   Int      @default(1)
-  dueDays                Int      @default(15)
-  defaultRuleId          String?
-  paymentProviderDefault BillingPaymentMethod @default(MANUAL_TRANSFER)
-  updatedAt              DateTime @updatedAt
+  id                      String               @id @default("default")
+  isEnabled               Boolean              @default(true)
+  generationDayOfMonth    Int                  @default(1)
+  dueDays                 Int                  @default(15)
+  defaultRuleId           String?
+  paymentProviderDefault  BillingPaymentMethod @default(MANUAL_TRANSFER)
+  updatedAt               DateTime             @updatedAt
+  // Comision del vendedor que se suma al precio de la cotizacion (1 = 1%).
+  sellerCommissionPercent Float                @default(1)
 }
 
 // Anotaciones personales de un proveedor o vendedor sobre un cliente (CRM). Las
@@ -922,13 +966,17 @@ model CustomerNote {
 model SupplierReferencePrice {
   id          String   @id @default(cuid())
   companyId   String
-  /** Rubro del catalogo (RequestCatalogCategory.label). */
+  /**
+   * Rubro del catalogo (RequestCatalogCategory.label).
+   */
   category    String
   productName String
   unitPrice   Float
   currency    String   @default("ARS")
   unit        String   @default("unidad")
-  /** Cantidad minima para la que vale el precio. */
+  /**
+   * Cantidad minima para la que vale el precio.
+   */
   minQuantity Int?
   notes       String?
   company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -955,4 +1003,131 @@ model SupplierRating {
 
   @@unique([supplierCompanyId, userId])
   @@index([supplierCompanyId])
+}
+
+// ============================================================================
+// COMISION DEL VENDEDOR
+// Se suma al precio de la cotizacion junto con la de ATAR. La paga la empresa
+// a su vendedor (ATAR no la cobra ni la liquida): aca solo se registra, para
+// que el vendedor, su empresa y ATAR vean lo mismo.
+// ============================================================================
+
+enum SellerCommissionStatus {
+  PENDING // la operacion se completo; la empresa le debe la comision
+  PAID // la empresa marco que se la pago
+  VOID
+}
+
+model SellerCommission {
+  id                 String                 @id @default(cuid())
+  requestId          String                 @unique
+  quoteId            String                 @unique
+  supplierCompanyId  String
+  sellerUserId       String
+  baseAmount         Float
+  ratePercent        Float
+  amount             Float
+  currency           String
+  status             SellerCommissionStatus @default(PENDING)
+  paidAt             DateTime?
+  markedPaidByUserId String?
+  request            Request                @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  quote              Quote                  @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  supplierCompany    Company                @relation(fields: [supplierCompanyId], references: [id], onDelete: Cascade)
+  seller             User                   @relation(fields: [sellerUserId], references: [id], onDelete: Cascade)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  @@index([supplierCompanyId, status])
+  @@index([sellerUserId, status])
+}
+
+// ============================================================================
+// POSICIONAMIENTO PAGO
+// Planes mensuales (editables por ATAR). El plan activo de una empresa sube su
+// lugar en ATARIA y en el directorio, siempre con la etiqueta "Destacado". Se
+// cobra como cargo fijo en la liquidacion mensual (BillingCharge).
+// ============================================================================
+
+model PositioningPlan {
+  id            String                    @id @default(cuid())
+  code          String                    @unique // VISIBLE | DESTACADO | LIDER
+  name          String
+  tagline       String
+  // 1 = visible, 2 = destacado, 3 = lider. Define cuanto sube en los rankings.
+  tier          Int
+  priceMonthly  Float
+  currency      String                    @default("USD")
+  features      String[]
+  isActive      Boolean                   @default(true)
+  sortOrder     Int                       @default(0)
+  subscriptions PositioningSubscription[]
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+}
+
+enum PositioningSubscriptionStatus {
+  ACTIVE
+  CANCELLED
+}
+
+model PositioningSubscription {
+  id                String                        @id @default(cuid())
+  companyId         String
+  planId            String
+  status            PositioningSubscriptionStatus @default(ACTIVE)
+  // Precio al contratar: un cambio de precio del plan no afecta a quien ya lo tiene.
+  priceMonthly      Float
+  currency          String
+  startedAt         DateTime                      @default(now())
+  cancelledAt       DateTime?
+  createdByUserId   String?
+  cancelledByUserId String?
+  company           Company                       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan              PositioningPlan               @relation(fields: [planId], references: [id])
+  charges           BillingCharge[]
+  createdAt         DateTime                      @default(now())
+  updatedAt         DateTime                      @updatedAt
+
+  @@index([companyId, status])
+}
+
+// Cargo fijo de un periodo (el plan de posicionamiento del mes). Uno por
+// empresa y periodo: si cambio de plan en el mes se cobra el mas alto.
+model BillingCharge {
+  id             String                  @id @default(cuid())
+  companyId      String
+  subscriptionId String
+  periodCode     String
+  description    String
+  amount         Float
+  currency       String
+  settlementId   String?
+  company        Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  subscription   PositioningSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  settlement     BillingSettlement?      @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+  createdAt      DateTime                @default(now())
+
+  @@unique([companyId, periodCode])
+  @@index([settlementId])
+}
+
+/// Alta de vendedor por la empresa: link para que el vendedor elija su
+/// contrasena. Se guarda solo el hash del token.
+model SellerInvitation {
+  id              String    @id @default(cuid())
+  userId          String
+  companyId       String
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  revokedAt       DateTime?
+  createdByUserId String?
+  user            User      @relation("InvitedSeller", fields: [userId], references: [id], onDelete: Cascade)
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy       User?     @relation("InvitationCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+
+  @@index([userId])
+  @@index([companyId])
 }

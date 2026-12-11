@@ -4,10 +4,13 @@ import {
   BillingRule,
   CommissionStatus,
   CommissionType,
+  MembershipRole,
   Prisma,
+  SellerCommissionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { computeCommission } from './billing.util';
+import type { FeeRates } from './fees';
 
 @Injectable()
 export class BillingService implements OnModuleInit {
@@ -86,10 +89,122 @@ export class BillingService implements OnModuleInit {
   }
 
   /**
+   * Las comisiones que se suman hoy al precio de una cotización de esta
+   * empresa: la de ATAR (regla vigente) y la del vendedor (configuración
+   * global), esta última solo si la venta tiene un vendedor a cargo.
+   */
+  async currentFeeRates(params: {
+    supplierCompanyId: string;
+    currency: string;
+    hasSeller: boolean;
+  }): Promise<FeeRates> {
+    const settings = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
+    const enabled = settings?.isEnabled !== false;
+    const rule = enabled
+      ? await this.getActiveRule({
+          payer: BillingPayer.SUPPLIER,
+          currency: params.currency,
+          companyId: params.supplierCompanyId,
+        })
+      : null;
+    return {
+      platformPercent: rule?.ratePercent ?? 0,
+      sellerPercent: params.hasSeller ? (settings?.sellerCommissionPercent ?? 1) : 0,
+    };
+  }
+
+  /**
+   * Quién cobra la comisión de vendedor de una cotización: el vendedor que
+   * cotiza o, si cotiza el dueño, el vendedor asignado. Solo cuenta quien
+   * tiene rol de vendedor en la empresa: si atiende el dueño, no hay comisión
+   * de vendedor.
+   */
+  async resolveQuoteSeller(params: {
+    supplierCompanyId: string;
+    requestId: string;
+    quotingUserId: string;
+  }): Promise<string | null> {
+    const assignment = await this.prisma.requestAssignment.findUnique({
+      where: {
+        requestId_supplierCompanyId: {
+          requestId: params.requestId,
+          supplierCompanyId: params.supplierCompanyId,
+        },
+      },
+      select: { sellerUserId: true },
+    });
+    const candidates = [params.quotingUserId, assignment?.sellerUserId].filter(
+      (id): id is string => Boolean(id),
+    );
+    if (candidates.length === 0) return null;
+    const sellers = await this.prisma.membership.findMany({
+      where: {
+        companyId: params.supplierCompanyId,
+        role: MembershipRole.SELLER,
+        userId: { in: candidates },
+      },
+      select: { userId: true },
+    });
+    const ids = new Set(sellers.map((m) => m.userId));
+    return candidates.find((id) => ids.has(id)) ?? null;
+  }
+
+  /**
+   * Registra (idempotente) la comisión del vendedor de una operación cerrada.
+   * No la cobra ATAR: la empresa se la paga a su vendedor y la marca pagada.
+   */
+  async generateSellerCommission(requestId: string) {
+    const existing = await this.prisma.sellerCommission.findUnique({ where: { requestId } });
+    if (existing) return existing;
+
+    const request = await this.prisma.request.findUnique({
+      where: { id: requestId },
+      include: { awardedQuote: true },
+    });
+    const quote = request?.awardedQuote;
+    if (
+      !quote?.sellerUserId ||
+      !quote.sellerFeePercent ||
+      typeof quote.sellerFeeAmount !== 'number' ||
+      typeof quote.netAmount !== 'number'
+    ) {
+      return null;
+    }
+
+    try {
+      return await this.prisma.sellerCommission.create({
+        data: {
+          requestId,
+          quoteId: quote.id,
+          supplierCompanyId: quote.supplierCompanyId,
+          sellerUserId: quote.sellerUserId,
+          baseAmount: quote.netAmount,
+          ratePercent: quote.sellerFeePercent,
+          amount: quote.sellerFeeAmount,
+          currency: quote.currency,
+          status: SellerCommissionStatus.PENDING,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return this.prisma.sellerCommission.findUnique({ where: { requestId } });
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Genera (idempotente) la comisión de una operación cerrada. 1 operación → 0/1
    * comisión principal. Se llama cuando la Request pasa a COMPLETED.
    */
   async generateCommissionForClosedRequest(requestId: string) {
+    // La del vendedor no depende de que ATAR tenga activado su cobro.
+    await this.generateSellerCommission(requestId).catch((error: unknown) =>
+      this.logger.warn(
+        `No se pudo registrar la comisión de vendedor de ${requestId}: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
+
     const settings = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
     if (settings && settings.isEnabled === false) {
       return null;
@@ -132,8 +247,20 @@ export class BillingService implements OnModuleInit {
         ? request.awardedQuote.supplierCompanyId
         : request.buyerCompanyId;
 
-    const base = request.awardedQuote.amount;
-    const { commissionAmount, ratePercentSnapshot, fixedAmountSnapshot } = computeCommission(base, rule);
+    // Con el modelo de comisiones en el precio, la base es el neto del
+    // vendedor y el % es el que se le sumó al cliente al cotizar (congelado en
+    // la cotización). Cotizaciones anteriores: el monto total y la regla.
+    const quote = request.awardedQuote;
+    const base = quote.netAmount ?? request.awardedQuote.amount;
+    const effectiveRule =
+      typeof quote.platformFeePercent === 'number'
+        ? // Se cobra exactamente lo que se le sumó al cliente (sin mínimos ni topes).
+          { ...rule, ratePercent: quote.platformFeePercent, fixedAmount: null, minAmount: null, maxAmount: null }
+        : rule;
+    const { commissionAmount, ratePercentSnapshot, fixedAmountSnapshot } = computeCommission(
+      base,
+      effectiveRule,
+    );
 
     try {
       return await this.prisma.billingCommission.create({

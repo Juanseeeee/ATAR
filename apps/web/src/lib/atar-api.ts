@@ -126,7 +126,10 @@ export type QuoteItemAvailability = 'QUOTED' | 'UNAVAILABLE' | 'ALTERNATIVE';
 export type QuoteItemRecord = {
   id: string;
   requestItemId: string;
+  /** Precio unitario al cliente (neto + comisiones). */
   unitPrice: number | null;
+  /** Precio unitario que cargó el vendedor. */
+  netUnitPrice?: number | null;
   availability: QuoteItemAvailability;
   note: string | null;
   requestItem?: RequestItemRecord;
@@ -197,6 +200,13 @@ export type QuoteRecord = {
   minimumOrder: number | null;
   technicalComment: string | null;
   status: QuoteStatus;
+  /** Neto del vendedor; amount es el precio al cliente (neto + comisiones). */
+  netAmount?: number | null;
+  platformFeePercent?: number | null;
+  sellerFeePercent?: number | null;
+  platformFeeAmount?: number | null;
+  sellerFeeAmount?: number | null;
+  sellerUserId?: string | null;
   items?: QuoteItemRecord[];
   revisions?: QuoteRevisionRecord[];
   supplierCompany?: {
@@ -260,6 +270,8 @@ export type TeamMemberRecord = {
   status: string;
   roles: MembershipRole[];
   isManager: boolean;
+  /** Link de alta pendiente: el vendedor todavía no eligió su contraseña. */
+  invitation?: { expiresAt: string; sentAt: string; expired: boolean } | null;
   assigned: number;
   pending: number;
   quoted: number;
@@ -729,6 +741,8 @@ export type AdvisorSupplierRecord = {
   sellers: string[];
   /** Cuántos renglones del pedido trabaja. */
   coverage: { covered: number; total: number };
+  /** Plan de posicionamiento pago (etiqueta "Destacado"). */
+  featured?: { tier: number; label: string } | null;
 };
 
 export type AdvisorContactRecord = {
@@ -1080,6 +1094,8 @@ export type SupplierDirectoryRecord = {
   categories: string[];
   logisticsSummary: string | null;
   financingSummary: string | null;
+  /** Nivel del plan de posicionamiento (0 = sin plan). */
+  featuredTier?: number;
 };
 
 /** Ficha propia de la empresa, tal como la edita su gerente. */
@@ -1238,6 +1254,8 @@ export type BillingSettlementRecord = {
   baseTotal: number;
   commissionTotal: number;
   adjustmentsTotal: number;
+  /** Cargos fijos del período (plan de posicionamiento). */
+  chargesTotal?: number;
   grandTotal: number;
   dueAt: string | null;
   issuedAt: string | null;
@@ -1272,7 +1290,18 @@ export type BillingAdjustmentRecord = {
   createdAt: string;
 };
 
+export type BillingChargeRecord = {
+  id: string;
+  companyId: string;
+  periodCode: string;
+  description: string;
+  amount: number;
+  currency: string;
+  createdAt: string;
+};
+
 export type BillingSettlementDetail = BillingSettlementRecord & {
+  charges?: BillingChargeRecord[];
   company?: { id: string; name: string; legalName: string | null; taxId: string | null } | null;
   commissions: BillingCommissionRecord[];
   adjustments: BillingAdjustmentRecord[];
@@ -1288,6 +1317,8 @@ export type BillingPreviewGroup = {
   baseTotal: number;
   commissionTotal: number;
   commissions: { requestId: string; generatedAt: string; baseAmount: number; commissionAmount: number }[];
+  chargesTotal?: number;
+  charges?: { companyId: string; description: string; amount: number; currency: string }[];
 };
 
 export type BillingPreview = {
@@ -1295,7 +1326,191 @@ export type BillingPreview = {
   window: { startsAt: string; endsAt: string; dueAt: string };
   settlements: BillingPreviewGroup[];
   totalCommission: number;
+  /** Cargos fijos (planes de posicionamiento) del período. */
+  totalCharges?: number;
 };
+
+// ---- Vendedores: alta por la empresa ----
+
+export type SellerInvitationResult = {
+  userId: string;
+  mode: 'invited' | 'added';
+  inviteUrl: string | null;
+  expiresAt: string | null;
+  emailSent: boolean;
+};
+
+export type SellerInvitationInfo = {
+  email: string;
+  firstName: string;
+  lastName: string;
+  companyName: string;
+  expiresAt: string;
+};
+
+// ---- Facturación de la empresa: lo pendiente de pagar a ATAR ----
+
+export type BillingSummaryRecord = {
+  canManage: boolean;
+  pendingCount: number;
+  unsettledCommissions: {
+    id: string;
+    request: { id: string; title: string } | null;
+    baseAmount: number;
+    ratePercent: number | null;
+    amount: number;
+    currency: string;
+    generatedAt: string;
+  }[];
+  currentPlan: { planName: string; priceMonthly: number; currency: string; periodCode: string } | null;
+  unsettledCharges: { id: string; description: string; amount: number; currency: string; periodCode: string }[];
+  unpaidSettlements: {
+    id: string;
+    documentNumber: string;
+    status: BillingSettlementStatus;
+    grandTotal: number;
+    currency: string;
+    dueAt: string | null;
+    periodCode: string | null;
+  }[];
+  upcomingTotals: Record<string, number>;
+};
+
+// ---- Monetización: comisiones en el precio y posicionamiento ----
+
+export type FeeRatesRecord = {
+  platformPercent: number;
+  sellerPercent: number;
+  currency: string;
+  sellerUserId: string | null;
+  sellerName: string | null;
+};
+
+export type CurrencyTotals = Record<string, number>;
+
+export type SellerCommissionStatus = 'PENDING' | 'PAID' | 'VOID';
+
+export type SellerCommissionRecord = {
+  id: string;
+  status: SellerCommissionStatus;
+  amount: number;
+  ratePercent: number;
+  baseAmount: number;
+  currency: string;
+  paidAt: string | null;
+  createdAt: string;
+  seller: { id: string; name: string | null; email: string };
+  request: { id: string; title: string };
+  buyerCompany: { id: string; name: string } | null;
+  quote: { id: string; amount: number | null; netAmount: number | null; currency: string };
+};
+
+export type SellerCommissionsResponse = {
+  canManage: boolean;
+  items: SellerCommissionRecord[];
+  totals: { pending: CurrencyTotals; paid: CurrencyTotals };
+  bySeller: { sellerUserId: string; name: string | null; pending: CurrencyTotals; paid: CurrencyTotals; count: number }[];
+};
+
+export type MonetizationOperation = {
+  quoteId: string;
+  quoteStatus: QuoteStatus;
+  createdAt: string;
+  updatedAt: string;
+  request: { id: string; title: string; status: RequestStatus };
+  buyerCompany: { id: string; name: string } | null;
+  supplierCompany: { id: string; name: string } | null;
+  seller: { id: string; name: string | null } | null;
+  currency: string;
+  netAmount: number | null;
+  platformFeePercent: number | null;
+  platformFeeAmount: number | null;
+  sellerFeePercent: number | null;
+  sellerFeeAmount: number | null;
+  grossAmount: number | null;
+  isAwarded: boolean;
+  isCompleted: boolean;
+  platformCommission: { id: string; status: BillingCommissionStatus; amount: number; settled: boolean } | null;
+  sellerCommission: { id: string; status: SellerCommissionStatus; amount: number; paidAt: string | null } | null;
+};
+
+export type MonetizationOperationsResponse = {
+  summary: {
+    quotesCount: number;
+    awardedCount: number;
+    completedCount: number;
+    quotedVolume: CurrencyTotals;
+    gmv: CurrencyTotals;
+    platformFeesEarned: CurrencyTotals;
+    platformFeesProjected: CurrencyTotals;
+    platformFeesCollected: CurrencyTotals;
+    sellerFeesPending: CurrencyTotals;
+    sellerFeesPaid: CurrencyTotals;
+    activePlans: number;
+    plansMrr: CurrencyTotals;
+  };
+  items: MonetizationOperation[];
+};
+
+export type FeeSettingsRecord = {
+  isEnabled: boolean;
+  platformFeePercent: number | null;
+  platformRuleLabel: string | null;
+  sellerCommissionPercent: number;
+  sellerCommissionOptions: number[];
+};
+
+export type PositioningPlanRecord = {
+  id: string;
+  code: string;
+  name: string;
+  tagline: string | null;
+  tier: number;
+  priceMonthly: number;
+  currency: string;
+  features: string[];
+  isActive: boolean;
+  sortOrder: number;
+};
+
+export type PositioningCurrentPlan = {
+  subscriptionId: string;
+  planId: string;
+  planName: string;
+  tier: number;
+  priceMonthly: number;
+  currency: string;
+  startedAt: string;
+};
+
+export type PositioningOverview = {
+  plans: Omit<PositioningPlanRecord, 'isActive' | 'sortOrder'>[];
+  current: PositioningCurrentPlan | null;
+  canManage: boolean;
+  maxPromotedSlots: number;
+  companyName: string | null;
+};
+
+export type PositioningAdminOverview = {
+  plans: (PositioningPlanRecord & { activeCount: number })[];
+  subscriptions: {
+    id: string;
+    companyId: string;
+    companyName: string;
+    city: string | null;
+    planName: string;
+    tier: number;
+    status: 'ACTIVE' | 'CANCELLED';
+    priceMonthly: number;
+    currency: string;
+    startedAt: string;
+    cancelledAt: string | null;
+  }[];
+  mrr: { currency: string; amount: number }[];
+  billed: { currency: string; amount: number; charges: number }[];
+};
+
+export type UpdatePositioningPlanPayload = Partial<Pick<PositioningPlanRecord, 'name' | 'tagline' | 'priceMonthly' | 'features' | 'isActive'>>;
 
 export type BillingGenerateResult = {
   period: string;
@@ -1640,6 +1855,30 @@ export const atarApi = {
     return request<{ userId: string; status: string }>(`/companies/team/${userId}/approve`, {
       method: 'POST',
     }, token);
+  },
+  /** El dueño da de alta a un vendedor con su email. */
+  createSeller(payload: { email: string; firstName: string; lastName: string }, token: string) {
+    return request<SellerInvitationResult>('/companies/team/sellers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  resendSellerInvitation(userId: string, token: string) {
+    return request<SellerInvitationResult>(`/companies/team/${userId}/invitation`, { method: 'POST' }, token);
+  },
+  /** Público: datos del link de invitación del vendedor. */
+  getSellerInvitation(invitationToken: string) {
+    return request<SellerInvitationInfo>(`/auth/invitations/${encodeURIComponent(invitationToken)}`);
+  },
+  /** Público: el vendedor elige su contraseña y queda logueado. */
+  acceptSellerInvitation(invitationToken: string, password: string) {
+    return request<AuthResponse>(`/auth/invitations/${encodeURIComponent(invitationToken)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+  getBillingSummary(token: string) {
+    return request<BillingSummaryRecord>('/billing/me/summary', undefined, token);
   },
   removeTeamMember(userId: string, token: string) {
     return request<{ userId: string; removed: boolean }>(`/companies/team/${userId}`, {
@@ -2052,6 +2291,47 @@ export const atarApi = {
   },
   runBillingReminders(token: string) {
     return request<BillingReminderResult>('/billing/admin/reminders/run', { method: 'POST' }, token);
+  },
+  // ---- Monetización ----
+  getFeeRates(params: { requestId?: string; currency?: string }, token: string) {
+    return request<FeeRatesRecord>(`/billing/fee-rates${buildQuery(params)}`, undefined, token);
+  },
+  getSellerCommissions(token: string) {
+    return request<SellerCommissionsResponse>('/billing/seller-commissions', undefined, token);
+  },
+  markSellerCommissionPaid(id: string, token: string) {
+    return request<SellerCommissionRecord>(`/billing/seller-commissions/${id}/paid`, { method: 'POST' }, token);
+  },
+  getMonetizationOperations(params: { from?: string; to?: string; supplierCompanyId?: string }, token: string) {
+    return request<MonetizationOperationsResponse>(`/billing/admin/operations${buildQuery(params)}`, undefined, token);
+  },
+  getFeeSettings(token: string) {
+    return request<FeeSettingsRecord>('/billing/admin/fee-settings', undefined, token);
+  },
+  updateFeeSettings(sellerCommissionPercent: number, token: string) {
+    return request<FeeSettingsRecord>(
+      '/billing/admin/fee-settings',
+      { method: 'PATCH', body: JSON.stringify({ sellerCommissionPercent }) },
+      token,
+    );
+  },
+  getPositioning(token: string) {
+    return request<PositioningOverview>('/positioning', undefined, token);
+  },
+  subscribePositioning(planId: string, token: string) {
+    return request<PositioningOverview>('/positioning/subscribe', { method: 'POST', body: JSON.stringify({ planId }) }, token);
+  },
+  cancelPositioning(token: string) {
+    return request<PositioningOverview>('/positioning/cancel', { method: 'POST' }, token);
+  },
+  suggestPositioning(planId: string | undefined, token: string) {
+    return request<{ notified: boolean }>('/positioning/suggest', { method: 'POST', body: JSON.stringify(planId ? { planId } : {}) }, token);
+  },
+  getPositioningAdmin(token: string) {
+    return request<PositioningAdminOverview>('/positioning/admin', undefined, token);
+  },
+  updatePositioningPlan(planId: string, payload: UpdatePositioningPlanPayload, token: string) {
+    return request<PositioningPlanRecord>(`/positioning/admin/plans/${planId}`, { method: 'PATCH', body: JSON.stringify(payload) }, token);
   },
   getAdminSuppliers(token: string) {
     return request<AdminCompanyRankRow[]>('/admin/suppliers', undefined, token);

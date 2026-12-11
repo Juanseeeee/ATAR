@@ -192,9 +192,11 @@ export default function BuyerProvidersPage() {
       if (sort === 'minimumOrder') {
         return (left.minimumOrder ?? Number.POSITIVE_INFINITY) - (right.minimumOrder ?? Number.POSITIVE_INFINITY);
       }
-      // Relevancia: favoritos, después verificados, después los que cubren más rubros.
+      // Relevancia: favoritos, después los destacados (plan de posicionamiento,
+      // siempre marcados), después verificados, después los que cubren más rubros.
       return (
         Number(favorites.includes(right.id)) - Number(favorites.includes(left.id)) ||
+        (right.featuredTier ?? 0) - (left.featuredTier ?? 0) ||
         Number(right.isVerified) - Number(left.isVerified) ||
         supplierProducts(right).length - supplierProducts(left).length
       );
@@ -309,6 +311,11 @@ export default function BuyerProvidersPage() {
                             {supplier.name}
                           </Link>
                           {supplier.isVerified ? <VerifiedMark /> : null}
+                          {supplier.featuredTier ? (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800" title="Proveedor con plan de posicionamiento">
+                              ★ Destacado
+                            </span>
+                          ) : null}
                         </h2>
                         <button
                           aria-label={isFavorite ? 'Quitar de favoritos' : 'Guardar en favoritos'}

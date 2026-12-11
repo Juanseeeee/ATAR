@@ -16,6 +16,7 @@ import {
 } from '../common/workspace.util';
 import { slugifyCompanyName } from '../common/slug.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { SellerInvitationsService } from './seller-invitations.service';
 import { UpdateSupplierProfileDto } from './dto/update-supplier-profile.dto';
 
 const TEAM_ROLES = [MembershipRole.SELLER, MembershipRole.SUPPLIER, MembershipRole.ADMIN];
@@ -34,7 +35,10 @@ const UNASSIGNED_STATUSES: OpportunityStatus[] = [
 
 @Injectable()
 export class CompaniesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly invitations: SellerInvitationsService,
+  ) {}
 
   /** Empresas del usuario con su rol: alimenta el selector "Trabajando como". */
   async listWorkspaces(user: AuthUser) {
@@ -221,6 +225,7 @@ export class CompaniesService {
       where: { supplierCompanyId: workspace.companyId },
       select: { sellerUserId: true, status: true },
     });
+    const pendingInvitations = await this.invitations.pendingByUser(workspace.companyId);
 
     const quotes = await this.prisma.quote.findMany({
       where: { supplierCompanyId: workspace.companyId },
@@ -259,6 +264,9 @@ export class CompaniesService {
         email: seller.email,
         status: seller.status,
         roles: seller.roles,
+        /** Link de alta pendiente (el vendedor todavia no eligio contraseña). */
+        invitation:
+          seller.status === UserStatus.INVITED ? (pendingInvitations.get(seller.id) ?? null) : null,
         isManager: seller.roles.some(
           (role) => role === MembershipRole.ADMIN || role === MembershipRole.SUPPLIER,
         ),
@@ -328,6 +336,7 @@ export class CompaniesService {
         where: { userId: memberUserId, companyId: workspace.companyId },
       }),
     ]);
+    await this.invitations.revokeForMember(workspace.companyId, memberUserId);
 
     return { userId: memberUserId, removed: true };
   }

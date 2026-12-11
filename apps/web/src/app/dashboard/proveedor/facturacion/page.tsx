@@ -17,6 +17,7 @@ import { PageLoader } from '@/components/ui/spinner';
 import {
   ApiError,
   atarApi,
+  type BillingSummaryRecord,
   type BillingSettlementDetail,
   type BillingSettlementRecord,
 } from '@/lib/atar-api';
@@ -46,6 +47,87 @@ function fileToBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error('No se pudo leer el archivo.'));
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Lo que va a entrar en la próxima liquidación: comisiones de ventas
+ * concretadas que todavía no se liquidaron y el plan de posicionamiento del mes.
+ */
+function UpcomingCharges({ token }: { token: string }) {
+  const [summary, setSummary] = useState<BillingSummaryRecord | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    atarApi
+      .getBillingSummary(token)
+      .then((result) => {
+        if (!cancelled) setSummary(result);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  if (!summary?.canManage) return null;
+  const hasItems =
+    summary.unsettledCommissions.length > 0 || summary.unsettledCharges.length > 0 || Boolean(summary.currentPlan);
+  const totals = Object.entries(summary.upcomingTotals);
+
+  return (
+    <DashboardCard>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-slate-950">Próxima liquidación</h2>
+          <p className="text-xs text-slate-500">
+            Se suma a la liquidación del mes. Incluye cada venta concretada y los otros cargos, como el plan de posicionamiento.
+          </p>
+        </div>
+        {totals.length > 0 ? (
+          <p className="text-sm font-bold text-slate-950">
+            {totals.map(([currency, amount]) => formatMoney(amount, currency)).join(' · ')}
+          </p>
+        ) : null}
+      </div>
+      {!hasItems ? (
+        <p className="mt-3 text-sm text-slate-500">No hay cargos pendientes por ahora.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-slate-100 rounded-2xl border border-slate-200 text-sm">
+          {summary.unsettledCommissions.map((commission) => (
+            <li key={commission.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-slate-800">
+                  Comisión ATAR · {commission.request?.title ?? 'Venta concretada'}
+                </p>
+                <p className="text-xs text-slate-400">
+                  {formatDate(commission.generatedAt)} · {commission.ratePercent ?? '—'}% de{' '}
+                  {formatMoney(commission.baseAmount, commission.currency)}
+                </p>
+              </div>
+              <span className="shrink-0 font-semibold text-slate-900">{formatMoney(commission.amount, commission.currency)}</span>
+            </li>
+          ))}
+          {summary.unsettledCharges.map((charge) => (
+            <li key={charge.id} className="flex items-center justify-between gap-3 bg-amber-50/50 px-4 py-2.5">
+              <p className="min-w-0 truncate font-medium text-slate-800">{charge.description}</p>
+              <span className="shrink-0 font-semibold text-slate-900">{formatMoney(charge.amount, charge.currency)}</span>
+            </li>
+          ))}
+          {summary.currentPlan ? (
+            <li className="flex items-center justify-between gap-3 bg-amber-50/50 px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-slate-800">Plan de posicionamiento {summary.currentPlan.planName}</p>
+                <p className="text-xs text-slate-400">Mes {summary.currentPlan.periodCode} · cargo fijo mensual</p>
+              </div>
+              <span className="shrink-0 font-semibold text-slate-900">
+                {formatMoney(summary.currentPlan.priceMonthly, summary.currentPlan.currency)}
+              </span>
+            </li>
+          ) : null}
+        </ul>
+      )}
+    </DashboardCard>
+  );
 }
 
 export default function SupplierBillingPage() {
@@ -110,7 +192,7 @@ export default function SupplierBillingPage() {
       <div className="space-y-6">
         <DashboardSectionHeading
           title="Facturación"
-          description="Liquidaciones de la comisión de ATAR por las operaciones que ganaste. Pagá por transferencia y seguí la validación."
+          description="Liquidaciones mensuales de ATAR: la comisión por tus ventas concretadas y los cargos fijos, como el plan de posicionamiento. Pagá por transferencia y seguí la validación."
         />
 
         {error ? (
@@ -139,6 +221,8 @@ export default function SupplierBillingPage() {
             helper="Confirmado por ATAR"
           />
         </div>
+
+        {token ? <UpcomingCharges token={token} /> : null}
 
         {settlements.length === 0 ? (
           <DashboardEmptyState
@@ -380,10 +464,32 @@ function SettlementDetailDrawer({
                 <TotalCell label="Operaciones" value={String(detail.operationsCount)} />
                 <TotalCell label="Base" value={formatMoney(detail.baseTotal, detail.currency)} />
                 <TotalCell label="Comisión" value={formatMoney(detail.commissionTotal, detail.currency)} />
+                {detail.chargesTotal ? (
+                  <TotalCell label="Plan de posicionamiento" value={formatMoney(detail.chargesTotal, detail.currency)} />
+                ) : null}
                 <TotalCell label="Total" value={formatMoney(detail.grandTotal, detail.currency)} strong />
               </div>
 
+              {/* Cargos fijos: plan de posicionamiento del período. */}
+              {detail.charges && detail.charges.length > 0 ? (
+                <div>
+                  <h3 className="mb-2 text-sm font-semibold text-slate-950">Cargos fijos</h3>
+                  <div className="space-y-2">
+                    {detail.charges.map((charge) => (
+                      <div
+                        key={charge.id}
+                        className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-2.5 text-sm"
+                      >
+                        <span className="text-slate-700">{charge.description}</span>
+                        <span className="font-semibold text-slate-900">{formatMoney(charge.amount, charge.currency)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
               {/* Comisiones (trazabilidad operación → comisión) */}
+              {detail.commissions.length > 0 ? (
               <div>
                 <h3 className="mb-2 text-sm font-semibold text-slate-950">Operaciones incluidas</h3>
                 <div className="overflow-hidden rounded-2xl border border-slate-200">
@@ -419,6 +525,7 @@ function SettlementDetailDrawer({
                   </table>
                 </div>
               </div>
+              ) : null}
 
               {detail.adjustments.length > 0 ? (
                 <div>

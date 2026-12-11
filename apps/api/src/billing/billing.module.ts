@@ -7,15 +7,18 @@ import { BillingPaymentsService } from './billing-payments.service';
 import { BillingReportsService } from './billing-reports.service';
 import { BillingSettlementsService } from './billing-settlements.service';
 import { BillingService } from './billing.service';
+import { MonetizationController } from './monetization.controller';
+import { MonetizationService } from './monetization.service';
 
 @Module({
   imports: [PrismaModule, NotificationsModule],
-  controllers: [BillingAdminController, BillingMeController],
+  controllers: [BillingAdminController, BillingMeController, MonetizationController],
   providers: [
     BillingService,
     BillingSettlementsService,
     BillingPaymentsService,
     BillingReportsService,
+    MonetizationService,
   ],
   exports: [
     BillingService,

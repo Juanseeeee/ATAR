@@ -4,19 +4,15 @@ import Image from 'next/image';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
-import {
-  ApiError,
-  atarApi,
-  type RegisterPayload,
-  type SupplierDirectoryCompany,
-} from '@/lib/atar-api';
+import { ApiError, atarApi, type RegisterPayload } from '@/lib/atar-api';
 import { getDefaultDashboardPath, loadSession } from '@/lib/session';
 
 /**
  * Los tres perfiles de ATAR.
  * - Cliente: compra. Publica solicitudes y recibe cotizaciones.
  * - Proveedor: vende. Es la cuenta de la empresa proveedora y administra su equipo.
- * - Vendedor: trabaja dentro de una o varias empresas proveedoras.
+ * - Vendedor: no se registra solo. Lo da de alta su empresa (Vendedores) y
+ *   entra con el link de invitación que recibe; después inicia sesión acá.
  */
 const PROFILE_OPTIONS = [
   {
@@ -45,68 +41,11 @@ const PROFILE_OPTIONS = [
       'Acceder al historial comercial de todos los clientes',
     ],
   },
-  {
-    value: 'SELLER',
-    label: 'Vendedor',
-    tagline: 'Trabajo para una empresa',
-    summary: 'Para personas que venden en nombre de una empresa que ya está en ATAR. Te sumás a su equipo y atendés las solicitudes que te asignan.',
-    tone: { row: 'bg-[#ecfaf3]', active: 'bg-[#dff5ea] shadow-[inset_4px_0_0_#10b981]', icon: 'bg-[#cdefdf] text-emerald-600', text: 'text-emerald-700' },
-    can: [
-      'Ver solo las solicitudes que te asignan',
-      'Responder, cotizar y negociar con el comprador',
-      'Representar a varias empresas con una sola cuenta',
-      'Seguir tus propias métricas y clientes',
-    ],
-    cannot: ['No ves las oportunidades de otros vendedores ni las métricas globales'],
-  },
 ] as const;
 
 type ProfileValue = (typeof PROFILE_OPTIONS)[number]['value'];
 
 type Mode = 'login' | 'register';
-
-/** Sin acentos, mayúsculas, puntuación ni la forma societaria (SA, SRL...). */
-function companyKey(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .replace(/\b(s ?a ?s?|s ?r ?l|s ?a ?c ?i|s ?de ?r ?l|ltda|inc|cia)\b/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function editDistance(a: string, b: string) {
-  const row = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i += 1) {
-    let previous = row[0];
-    row[0] = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const current = row[j];
-      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
-      previous = current;
-    }
-  }
-  return row[b.length];
-}
-
-/**
- * La empresa solo se sugiere cuando lo escrito es casi su nombre completo
- * (un error de tipeo o la forma societaria no importan): así no se lista el
- * directorio entero a cualquiera que se registre.
- */
-function isNearMatch(query: string, name: string) {
-  const q = companyKey(query);
-  const target = companyKey(name);
-  if (q.length < 3 || !target) {
-    return false;
-  }
-  if (target.includes(q) && q.length >= target.length * 0.7) {
-    return true;
-  }
-  return target.length >= 5 && editDistance(q, target) <= 2;
-}
 
 function ProfileIcon({ value }: { value: ProfileValue }) {
   const common = {
@@ -145,10 +84,10 @@ function ProfileIcon({ value }: { value: ProfileValue }) {
   );
 }
 
-// La landing enlaza a /acceso?perfil=cliente|vendedor|proveedor.
+// La landing enlaza a /acceso?perfil=cliente|vendedor|proveedor. El vendedor
+// no se registra: va directo a iniciar sesión.
 const PROFILE_BY_PARAM: Record<string, ProfileValue> = {
   cliente: 'BUYER',
-  vendedor: 'SELLER',
   proveedor: 'SUPPLIER',
 };
 
@@ -157,6 +96,7 @@ export default function AccessPanel() {
   // Si llega un perfil válido, se abre el registro con ese perfil elegido.
   const searchParams = useSearchParams();
   const requestedProfile = PROFILE_BY_PARAM[searchParams?.get('perfil') ?? ''];
+  const isSellerEntry = searchParams?.get('perfil') === 'vendedor';
   // ?modo=registro abre el alta sin perfil preelegido (botones "Crear cuenta").
   const wantsRegister = searchParams?.get('modo') === 'registro';
   const { isHydrated, isAuthenticated, signIn, getDefaultPath } = useAuth();
@@ -178,13 +118,7 @@ export default function AccessPanel() {
     password: '',
     role: requestedProfile ?? ('BUYER' as ProfileValue),
     hybrid: false,
-    companyId: '',
   });
-  const [companySearch, setCompanySearch] = useState('');
-  const [companies, setCompanies] = useState<SupplierDirectoryCompany[]>([]);
-  const [, setLoadingCompanies] = useState(false);
-
-  const isSeller = form.role === 'SELLER';
 
   const companyType = useMemo<RegisterPayload['companyType']>(() => {
     if (form.hybrid) {
@@ -193,41 +127,7 @@ export default function AccessPanel() {
     return form.role === 'SUPPLIER' ? 'SUPPLIER' : 'BUYER';
   }, [form.hybrid, form.role]);
 
-  const matchingCompanies = companies.filter((company) => isNearMatch(companySearch, company.name)).slice(0, 3);
-
   const selectedProfile = PROFILE_OPTIONS.find((option) => option.value === form.role) ?? PROFILE_OPTIONS[0];
-
-  // Empresas disponibles para el vendedor: se cargan una vez y se filtran acá,
-  // así un error de tipeo o la forma societaria no dejan afuera a la empresa.
-  useEffect(() => {
-    if (mode !== 'register' || !isSeller) {
-      return;
-    }
-
-    let cancelled = false;
-    const timeoutId = window.setTimeout(async () => {
-      try {
-        setLoadingCompanies(true);
-        const result = await atarApi.getSupplierDirectory('');
-        if (!cancelled) {
-          setCompanies(result);
-        }
-      } catch {
-        if (!cancelled) {
-          setCompanies([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingCompanies(false);
-        }
-      }
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeoutId);
-    };
-  }, [isSeller, mode]);
 
   useEffect(() => {
     // Solo redirigimos si hay una sesión realmente guardada. Si un dashboard
@@ -273,10 +173,6 @@ export default function AccessPanel() {
       const email = form.email.trim().toLowerCase();
       const password = form.password.trim();
 
-      if (mode === 'register' && isSeller && !form.companyId) {
-        throw new Error('Elegí la empresa para la que vas a vender.');
-      }
-
       const response =
         mode === 'login'
           ? await atarApi.login({ email, password })
@@ -286,9 +182,8 @@ export default function AccessPanel() {
               firstName: form.firstName,
               lastName: form.lastName,
               role: form.role,
-              ...(isSeller
-                ? { companyId: form.companyId }
-                : { companyName: form.companyName, companyType }),
+              companyName: form.companyName,
+              companyType,
             });
       const destination = getDefaultDashboardPath(response.user);
 
@@ -326,6 +221,12 @@ export default function AccessPanel() {
               ? 'Ingresá a tu cuenta para continuar.'
               : 'Completá tus datos para continuar.'}
           </p>
+          {isSellerEntry || mode === 'register' ? (
+            <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-[12px] leading-4 text-emerald-800">
+              ¿Sos vendedor? No hace falta registrarte: tu empresa te da de alta y te llega un link para crear tu
+              contraseña. Después ingresás acá con tu email.
+            </p>
+          ) : null}
         </div>
 
         {/* El perfil solo se elige al crear la cuenta: al ingresar ya viene dado
@@ -398,16 +299,6 @@ export default function AccessPanel() {
                   {item}
                 </li>
               ))}
-              {'cannot' in selectedProfile
-                ? selectedProfile.cannot.map((item) => (
-                    <li className="flex items-start gap-2 text-[12px] leading-4 text-slate-500 sm:col-span-2" key={item}>
-                      <svg aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24">
-                        <path d="M18 6L6 18M6 6l12 12" stroke="currentColor" strokeLinecap="round" strokeWidth="3" />
-                      </svg>
-                      {item}
-                    </li>
-                  ))
-                : null}
             </ul>
           </div>
         </div>
@@ -435,67 +326,7 @@ export default function AccessPanel() {
                   value={form.lastName}
                 />
               </label>
-              {isSeller ? (
-                <div className="space-y-2 sm:col-span-2">
-                  <p className="text-xs font-semibold text-slate-700">
-                    ¿Para qué empresa vas a vender?
-                  </p>
-                  {/* Las coincidencias se muestran flotando debajo del campo, sin
-                      empujar el resto del formulario. */}
-                  <div className="relative">
-                    <input
-                      className={`h-11 w-full rounded-[14px] border bg-white px-4 pr-10 text-sm text-slate-950 outline-none transition focus:border-indigo-500 ${
-                        form.companyId ? 'border-indigo-500' : 'border-slate-200'
-                      }`}
-                      onChange={(event) => {
-                        setCompanySearch(event.target.value);
-                        if (form.companyId) {
-                          updateField('companyId', '');
-                        }
-                      }}
-                      placeholder="Escribí el nombre de tu empresa"
-                      value={companySearch}
-                    />
-                    {form.companyId ? (
-                      <svg aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-600" fill="none" viewBox="0 0 24 24">
-                        <path d="M20 6L9 17l-5-5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" />
-                      </svg>
-                    ) : null}
-
-                    {!form.companyId && matchingCompanies.length > 0 ? (
-                      <div className="absolute inset-x-0 top-full z-20 mt-1.5 space-y-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_16px_40px_rgba(15,23,42,0.12)]">
-                        {matchingCompanies.map((company) => (
-                          <button
-                            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-50"
-                            key={company.id}
-                            onClick={() => {
-                              updateField('companyId', company.id);
-                              setCompanySearch(company.name);
-                            }}
-                            type="button"
-                          >
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[10px] font-bold text-slate-600">
-                              {company.name.slice(0, 2).toUpperCase()}
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-xs font-semibold text-slate-950">{company.name}</span>
-                              <span className="block truncate text-[10px] text-slate-500">
-                                {[company.city, company.country].filter(Boolean).join(', ')}
-                              </span>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-[11px] leading-4 text-amber-800">
-                    El administrador de la empresa tiene que aprobarte antes de que puedas recibir
-                    solicitudes asignadas.
-                  </p>
-                </div>
-              ) : (
-                <label className="space-y-2 text-xs font-semibold text-slate-700 sm:col-span-2">
+              <label className="space-y-2 text-xs font-semibold text-slate-700 sm:col-span-2">
                   <span>{form.role === 'SUPPLIER' ? 'Nombre de tu empresa' : 'Empresa'}</span>
                   <input
                     className="h-11 w-full rounded-[14px] border border-slate-200 bg-white px-4 text-sm text-slate-950 outline-none transition focus:border-indigo-500"
@@ -505,14 +336,10 @@ export default function AccessPanel() {
                     value={form.companyName}
                   />
                 </label>
-              )}
 
-              {/* El vendedor no crea empresa, asi que no elige tipo. */}
               <button
                 aria-pressed={form.hybrid}
                 className={`flex items-start gap-3 rounded-2xl border px-3 py-2.5 text-left transition sm:col-span-2 ${
-                  isSeller ? 'hidden' : ''
-                } ${
                   form.hybrid ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white hover:bg-slate-50'
                 }`}
                 onClick={() => updateField('hybrid', !form.hybrid)}
