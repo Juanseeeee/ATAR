@@ -620,6 +620,10 @@ model ConversationMessage {
   attachmentMimeType        String?
   attachmentSize            Int?
   attachmentBase64          String?
+  /// Nota de voz: duración en segundos y transcripción automática (la usa
+  /// ATARIA para leer lo que se pidió por audio).
+  attachmentDurationSec     Int?
+  voiceTranscript           String?
   emailNotificationQueuedAt DateTime?
   buyerReadAt               DateTime?
   supplierReadAt            DateTime?

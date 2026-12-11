@@ -1,4 +1,14 @@
-import { IsBase64, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import {
+  IsBase64,
+  IsBoolean,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 
 export class SendMessageDto {
   @IsOptional()
@@ -26,4 +36,16 @@ export class SendMessageDto {
   @IsOptional()
   @IsBase64()
   attachmentBase64?: string;
+
+  /** El adjunto es una nota de voz grabada en el chat (se transcribe sola). */
+  @IsOptional()
+  @IsBoolean()
+  voiceNote?: boolean;
+
+  /** Duración de la nota de voz, en segundos. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(600)
+  attachmentDurationSec?: number;
 }

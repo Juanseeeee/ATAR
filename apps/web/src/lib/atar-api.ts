@@ -571,6 +571,9 @@ export type ConversationMessageRecord = {
   attachmentMimeType?: string | null;
   attachmentSize?: number | null;
   attachmentBase64?: string | null;
+  /** Nota de voz: duración en segundos y transcripción automática. */
+  attachmentDurationSec?: number | null;
+  voiceTranscript?: string | null;
   emailNotificationQueuedAt?: string | null;
   createdAt: string;
   buyerReadAt?: string | null;
@@ -1028,6 +1031,55 @@ export type SendConversationMessagePayload = {
   attachmentMimeType?: string;
   attachmentSize?: number;
   attachmentBase64?: string;
+  voiceNote?: boolean;
+  attachmentDurationSec?: number;
+};
+
+/** Renglón que ATARIA detectó en el chat (sin precio). */
+export type ChatQuoteDraftLine = {
+  product: string;
+  category: string;
+  quantity: number | null;
+  unit: string;
+  specifications: string;
+};
+
+export type ChatQuoteDraftRecord = {
+  buyerCompanyName: string;
+  nothingRequested: boolean;
+  summary: string;
+  missing: string[];
+  lines: ChatQuoteDraftLine[];
+  deliveryLocation: string | null;
+  conditions: string;
+};
+
+export type CreateChatQuotePayload = {
+  title?: string;
+  lines: {
+    product: string;
+    category?: string;
+    quantity: number;
+    unit?: string;
+    specifications?: string;
+    unitPrice: number;
+    note?: string;
+  }[];
+  currency: 'ARS' | 'USD';
+  leadTimeDays?: number;
+  paymentTerms?: string;
+  validUntil?: string;
+  minimumOrder?: number;
+  technicalComment?: string;
+  deliveryLocation?: string;
+};
+
+export type ChatQuoteResult = {
+  quoteId: string;
+  requestId: string;
+  amount: number | null;
+  currency: string;
+  title: string;
 };
 
 export type NotificationRecord = {
@@ -2316,6 +2368,17 @@ export const atarApi = {
   },
   sendConversationMessage(conversationId: string, payload: SendConversationMessagePayload, token: string) {
     return request<ConversationRecord>(`/conversations/${conversationId}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  /** ATARIA lee el chat y propone los renglones de una cotización. */
+  chatQuoteDraft(conversationId: string, token: string) {
+    return request<ChatQuoteDraftRecord>(`/conversations/${conversationId}/quote-draft`, { method: 'POST' }, token);
+  },
+  /** El vendedor envía una cotización al cliente del chat. */
+  createChatQuote(conversationId: string, payload: CreateChatQuotePayload, token: string) {
+    return request<ChatQuoteResult>(`/conversations/${conversationId}/quote`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }, token);
