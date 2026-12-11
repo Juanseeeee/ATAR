@@ -82,13 +82,13 @@ export class AssistantController {
 
   @Post('transcribe')
   @HttpCode(200)
-  transcribe(@CurrentUser() user: AuthUser, @Body() dto: AssistantTranscribeDto, @ActiveCompanyId() activeCompanyId?: string) {
-    return this.assistantService.transcribe(user, dto, activeCompanyId);
+  transcribe(@CurrentUser() user: AuthUser, @Body() dto: AssistantTranscribeDto) {
+    return this.assistantService.transcribe(user, dto);
   }
 
   @Post('speak')
   @HttpCode(200)
-  speak(@CurrentUser() user: AuthUser, @Body() dto: AssistantSpeakDto, @ActiveCompanyId() activeCompanyId?: string) {
-    return this.assistantService.speak(user, dto, activeCompanyId);
+  speak(@CurrentUser() user: AuthUser, @Body() dto: AssistantSpeakDto) {
+    return this.assistantService.speak(user, dto);
   }
 }

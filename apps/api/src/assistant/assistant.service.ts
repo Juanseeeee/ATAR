@@ -67,8 +67,11 @@ export class AssistantService {
     };
   }
 
-  async transcribe(user: AuthUser, dto: AssistantTranscribeDto, activeCompanyId?: string) {
-    resolveCompanyId(user, MembershipRole.BUYER, activeCompanyId);
+  /**
+   * Voz de ATARIA (dictado y lectura). La usan los tres perfiles: comprador,
+   * dueño de la proveedora y vendedor; alcanza con estar logueado.
+   */
+  async transcribe(user: AuthUser, dto: AssistantTranscribeDto) {
     this.consumeRateLimit(user.userId);
     const audio = Buffer.from(dto.audioBase64, 'base64');
     if (audio.length < 100) {
@@ -77,8 +80,7 @@ export class AssistantService {
     return { text: await this.elevenLabs.transcribe(audio, dto.mimeType.split(';')[0]) };
   }
 
-  async speak(user: AuthUser, dto: AssistantSpeakDto, activeCompanyId?: string) {
-    resolveCompanyId(user, MembershipRole.BUYER, activeCompanyId);
+  async speak(user: AuthUser, dto: AssistantSpeakDto) {
     this.consumeRateLimit(user.userId);
     const audio = await this.elevenLabs.speak(dto.text.trim());
     return { audioBase64: audio.toString('base64'), mimeType: 'audio/mpeg' };

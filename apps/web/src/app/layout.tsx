@@ -5,6 +5,7 @@ import { WorkspaceProvider } from "@/components/auth/workspace-provider";
 import { RegionProvider } from "@/components/region/region-provider";
 import SiteHeader from "@/components/layout/site-header";
 import SiteFooter from "@/components/layout/site-footer";
+import CookieNotice from "@/components/legal/cookie-notice";
 import "./globals.css";
 
 const inter = Inter({
@@ -55,6 +56,7 @@ export default function RootLayout({
               <SiteHeader />
               <div className="flex-1">{children}</div>
               <SiteFooter />
+              <CookieNotice />
             </RegionProvider>
           </WorkspaceProvider>
         </AuthProvider>

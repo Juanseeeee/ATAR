@@ -518,9 +518,14 @@ export default function AccessPanel() {
 
         <p className="mt-3 text-center text-[11px] text-slate-500">
           Al continuar, aceptás nuestros{' '}
-          <a className="font-semibold text-indigo-600 hover:text-indigo-500" href="#">
+          <Link className="font-semibold text-indigo-600 hover:text-indigo-500" href="/legal/terminos" target="_blank">
             Términos y Condiciones
-          </a>
+          </Link>{' '}
+          y la{' '}
+          <Link className="font-semibold text-indigo-600 hover:text-indigo-500" href="/legal/privacidad" target="_blank">
+            Política de privacidad
+          </Link>
+          .
         </p>
       </div>
 
