@@ -1,3 +1,4 @@
+import { invalidateAuthUser } from '../auth/auth-user-cache';
 import {
   BadRequestException,
   ConflictException,
@@ -11,6 +12,7 @@ import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { createInvitationToken, SELLER_INVITATION_TTL_DAYS } from '../common/invitation-token';
+import { escapeHtml as escape, sendTransactionalEmail, webAppUrl } from '../common/transactional-email';
 import { assertManager, resolveSupplierWorkspace } from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -70,6 +72,7 @@ export class SellerInvitationsService {
       await this.prisma.membership.create({
         data: { userId: existing.id, companyId: company.id, role: MembershipRole.SELLER },
       });
+      invalidateAuthUser(existing.id);
       // Nunca eligio contraseña (invitacion previa sin aceptar): link nuevo.
       if (existing.status === UserStatus.INVITED) {
         return this.issueInvitation(user, existing.id, company, { email, firstName: existing.firstName });
@@ -181,20 +184,14 @@ export class SellerInvitationsService {
   }
 
   private webUrl() {
-    return (this.config.get<string>('APP_WEB_URL') ?? 'http://localhost:3000').replace(/\/$/, '');
+    return webAppUrl(this.config);
   }
 
-  private async sendInvitationEmail(
+  private sendInvitationEmail(
     recipient: { email: string; firstName: string },
     companyName: string,
     inviteUrl: string,
   ) {
-    const apiKey = this.config.get<string>('RESEND_API_KEY');
-    const emailFrom = this.config.get<string>('EMAIL_FROM');
-    if (!apiKey || !emailFrom) return false;
-
-    const escape = (value: string) =>
-      value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
     const title = `${companyName} te invitó a vender en ATAR`;
     const html = `
       <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a;">
@@ -204,26 +201,11 @@ export class SellerInvitationsService {
         <a href="${inviteUrl}" style="display:inline-block;background:#4f46ff;color:#fff;text-decoration:none;padding:12px 18px;border-radius:12px;font-weight:600;">Crear mi contraseña</a>
         <p style="font-size:12px;color:#64748b;margin-top:20px;">El link vence en ${SELLER_INVITATION_TTL_DAYS} días.</p>
       </div>`;
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          from: emailFrom,
-          to: [recipient.email],
-          subject: title,
-          html,
-          text: `${title}\n\nElegí tu contraseña: ${inviteUrl}\n\nEl link vence en ${SELLER_INVITATION_TTL_DAYS} días.`,
-        }),
-      });
-      if (!response.ok) {
-        this.logger.warn(`No se pudo enviar la invitación: ${(await response.text()).slice(0, 300)}`);
-        return false;
-      }
-      return true;
-    } catch (error) {
-      this.logger.warn(`No se pudo enviar la invitación: ${error instanceof Error ? error.message : String(error)}`);
-      return false;
-    }
+    return sendTransactionalEmail(this.config, this.logger, {
+      to: recipient.email,
+      subject: title,
+      html,
+      text: `${title}\n\nElegí tu contraseña: ${inviteUrl}\n\nEl link vence en ${SELLER_INVITATION_TTL_DAYS} días.`,
+    });
   }
 }

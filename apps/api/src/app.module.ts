@@ -6,6 +6,7 @@ import { AppService } from './app.service';
 import { AssistantModule } from './assistant/assistant.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { PositioningModule } from './positioning/positioning.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CompaniesModule } from './companies/companies.module';
@@ -32,6 +33,7 @@ import { UsersModule } from './users/users.module';
     AssistantModule,
     BillingModule,
     PositioningModule,
+    DashboardModule,
     CatalogModule,
     CompaniesModule,
     ConversationsModule,

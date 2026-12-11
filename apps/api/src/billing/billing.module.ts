@@ -25,6 +25,7 @@ import { MonetizationService } from './monetization.service';
     BillingSettlementsService,
     BillingPaymentsService,
     BillingReportsService,
+    MonetizationService,
   ],
 })
 export class BillingModule {}

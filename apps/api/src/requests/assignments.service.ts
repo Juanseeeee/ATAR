@@ -42,11 +42,23 @@ export class AssignmentsService {
   ) {}
 
   /** Solicitudes visibles para la empresa: publicas + privadas donde fue invitada. */
-  private async buildVisibleRequestsWhere(supplierCompanyId: string): Promise<Prisma.RequestWhereInput> {
+  /** Nombre de la empresa (cambia muy poco): cache corto para no ir a la base en cada bandeja. */
+  private readonly companyNames = new Map<string, { name: string | null; expiresAt: number }>();
+
+  private async companyName(companyId: string) {
+    const cached = this.companyNames.get(companyId);
+    if (cached && cached.expiresAt > Date.now()) return cached.name;
     const company = await this.prisma.company.findUnique({
-      where: { id: supplierCompanyId },
+      where: { id: companyId },
       select: { name: true },
     });
+    const name = company?.name ?? null;
+    this.companyNames.set(companyId, { name, expiresAt: Date.now() + 60_000 });
+    return name;
+  }
+
+  private async buildVisibleRequestsWhere(supplierCompanyId: string): Promise<Prisma.RequestWhereInput> {
+    const company = { name: await this.companyName(supplierCompanyId) };
 
     return {
       status: { in: OPEN_REQUEST_STATUSES },
@@ -75,52 +87,29 @@ export class AssignmentsService {
     };
   }
 
-  /**
-   * Crea las filas de bandeja que falten. Las solicitudes se publican al
-   * mercado, asi que la oportunidad de cada proveedora se materializa la
-   * primera vez que la empresa abre su bandeja.
-   */
-  private async ensureAssignments(supplierCompanyId: string, requestIds: string[]) {
-    if (requestIds.length === 0) {
-      return;
-    }
-
-    const existing = await this.prisma.requestAssignment.findMany({
-      where: { supplierCompanyId, requestId: { in: requestIds } },
-      select: { requestId: true },
-    });
-
-    const existingIds = new Set(existing.map((item) => item.requestId));
-    const missing = requestIds.filter((requestId) => !existingIds.has(requestId));
-
-    if (missing.length === 0) {
-      return;
-    }
-
-    await this.prisma.requestAssignment.createMany({
-      data: missing.map((requestId) => ({
-        requestId,
-        supplierCompanyId,
-        status: OpportunityStatus.NEW,
-      })),
-      skipDuplicates: true,
-    });
-  }
-
   /** Bandeja comercial de la empresa (gerente ve todo, vendedor solo lo suyo). */
   async inbox(user: AuthUser, query: InboxQueryDto, activeCompanyId?: string) {
     const workspace = resolveSupplierWorkspace(user, activeCompanyId);
     const visibleWhere = await this.buildVisibleRequestsWhere(workspace.companyId);
 
-    const visibleRequests = await this.prisma.request.findMany({
-      where: visibleWhere,
+    // Solo las visibles que todavia no tienen fila en la bandeja (una sola
+    // consulta en vez de traer todas y despues buscar las existentes).
+    const missingRequests = await this.prisma.request.findMany({
+      where: {
+        AND: [visibleWhere, { assignments: { none: { supplierCompanyId: workspace.companyId } } }],
+      },
       select: { id: true },
     });
-
-    await this.ensureAssignments(
-      workspace.companyId,
-      visibleRequests.map((request) => request.id),
-    );
+    if (missingRequests.length > 0) {
+      await this.prisma.requestAssignment.createMany({
+        data: missingRequests.map((request) => ({
+          requestId: request.id,
+          supplierCompanyId: workspace.companyId,
+          status: OpportunityStatus.NEW,
+        })),
+        skipDuplicates: true,
+      });
+    }
 
     const assignments = await this.prisma.requestAssignment.findMany({
       where: {

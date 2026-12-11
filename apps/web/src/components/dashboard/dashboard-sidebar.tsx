@@ -511,13 +511,12 @@ export default function DashboardSidebar({
               </div>
             );
           })}
-        </nav>
 
-        <div className="space-y-3 px-3 pb-4">
-          {/* Llamado comercial: planes de posicionamiento. Lo ven el dueño
+          {/* Llamado comercial: planes de posicionamiento. Va dentro del menú,
+              después de la última opción (no fijo, para no tapar el sidebar). Lo ven el dueño
               (contrata) y los vendedores (le avisan a su empresa). */}
           <Link
-            className="group block overflow-hidden rounded-2xl border border-amber-300/40 bg-[linear-gradient(135deg,rgba(251,191,36,0.22)_0%,rgba(245,158,11,0.10)_55%,rgba(255,255,255,0.04)_100%)] p-3.5 transition hover:border-amber-300/70"
+            className="group mt-4 block overflow-hidden rounded-2xl border border-amber-300/40 bg-[linear-gradient(135deg,rgba(251,191,36,0.22)_0%,rgba(245,158,11,0.10)_55%,rgba(255,255,255,0.04)_100%)] p-3.5 transition hover:border-amber-300/70"
             data-tour="nav-posicionamiento"
             href="/dashboard/proveedor/posicionamiento"
             onClick={() => onNavigate?.()}
@@ -538,7 +537,9 @@ export default function DashboardSidebar({
               Ver planes
             </span>
           </Link>
+        </nav>
 
+        <div className="space-y-3 px-3 pb-4">
           <div className="rounded-2xl border border-white/15 bg-seller-900 p-3.5">
             <div className="flex items-center gap-3">
               <div className="relative h-10 w-10 overflow-hidden rounded-2xl bg-white">

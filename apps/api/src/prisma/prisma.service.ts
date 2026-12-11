@@ -41,7 +41,13 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
   constructor() {
     const url = buildDatasourceUrl();
-    super(url ? { datasourceUrl: url } : undefined);
+    // PRISMA_QUERY_EVENTS=1 emite cada consulta como evento (diagnóstico de
+    // performance: cuántas idas y vueltas a la base hace cada endpoint).
+    const logQueries = process.env.PRISMA_QUERY_EVENTS === '1';
+    super({
+      ...(url ? { datasourceUrl: url } : {}),
+      ...(logQueries ? { log: [{ emit: 'event' as const, level: 'query' as const }] } : {}),
+    });
   }
 
   async onModuleInit() {

@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
@@ -456,9 +457,12 @@ export default function AccessPanel() {
 
           {mode === 'login' ? (
             <div className="flex justify-end">
-              <a className="text-xs font-semibold text-indigo-600 hover:text-indigo-500" href="#">
+              <Link
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-500"
+                href={`/acceso/recuperar${form.email.trim() ? `?email=${encodeURIComponent(form.email.trim())}` : ''}`}
+              >
                 ¿Olvidaste tu contraseña?
-              </a>
+              </Link>
             </div>
           ) : null}
 
