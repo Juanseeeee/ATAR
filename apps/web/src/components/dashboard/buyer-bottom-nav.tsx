@@ -32,7 +32,7 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
     fill: 'none',
   };
   const paths: Record<IconName, React.ReactNode> = {
-    home: <path d="M3 10.5L12 3l9 7.5V21a2 2 0 01-2 2H5a2 2 0 01-2-2V10.5zM9 23V13h6v10" {...p} />,
+    home: <path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17.1l-1.9-4.9-4.9-1.9 4.9-1.9zM18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8zM5.5 3.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5L3.4 5.6l1.5-.6z" {...p} />,
     panel: (
       <>
         <rect x="3" y="3" width="18" height="18" rx="3" {...p} />

@@ -496,7 +496,7 @@ function TourOverlay({
         >
           <div className="flex items-center gap-2.5 border-b border-slate-200 px-4 py-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-300 bg-white p-0.5">
-              <Image alt="" className="h-full w-full object-contain" height={72} src="/botatar.png?v=2" unoptimized width={72} />
+              <Image alt="" className="h-full w-full object-contain" height={72} src="/botatar.png?v=3" unoptimized width={72} />
             </span>
             <div className="min-w-0 flex-1 leading-tight">
               <p className="text-[13px] font-bold text-slate-950">ATARIA</p>

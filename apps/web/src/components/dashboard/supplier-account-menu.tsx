@@ -73,11 +73,11 @@ export default function SupplierAccountMenu({ session }: SupplierAccountMenuProp
     <div className="relative" ref={menuRef}>
       <button
         aria-expanded={isOpen}
-        className="flex items-center gap-3 rounded-full border border-slate-300 bg-white px-3 py-1.5 shadow-sm transition hover:bg-slate-50"
+        className="flex h-10 items-center gap-3 rounded-xl border border-slate-300 bg-white px-2.5 shadow-sm transition hover:bg-slate-50"
         onClick={() => setIsOpen((current) => !current)}
         type="button"
       >
-        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-700">
+        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700">
           {accountInitials}
         </div>
         <div className="hidden sm:block">

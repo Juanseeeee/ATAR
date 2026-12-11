@@ -833,6 +833,110 @@ export type AdvisorDispatchRecord = {
 };
 
 /** Vendedores de una empresa, para que el comprador elija con quién hablar. */
+/* ---------------------------------------------------------------------------
+ * ATARIA de ventas (vendedor / proveedor).
+ *
+ * Contrato que tiene que implementar el servidor (ver docs/ataria-ventas.md).
+ * Mientras los endpoints no existan, la pantalla responde con
+ * lib/seller-advisor-mock.ts, que arma lo mismo con los datos reales del
+ * vendedor (solicitudes, cotizaciones y chats).
+ * ------------------------------------------------------------------------- */
+
+/** Resumen del día que ATARIA da en el primer ingreso. */
+export type SellerDailySummaryRecord = {
+  /** Solicitudes nuevas para la empresa desde el último ingreso. */
+  newRequests: number;
+  /** Mensajes sin leer en los chats con clientes. */
+  unreadMessages: number;
+  /** Cotizaciones enviadas que vencen en los próximos 3 días o esperan respuesta. */
+  quotesToFollow: number;
+  /** Pedidos confirmados cuyo estado hay que actualizar (preparación, despacho). */
+  ordersToUpdate: number;
+  /** Tareas sueltas que ATARIA detecta, en el orden en que conviene hacerlas. */
+  tasks: SellerTaskRecord[];
+};
+
+export type SellerTaskRecord = {
+  id: string;
+  kind: 'answer_request' | 'reply_message' | 'follow_quote' | 'update_order';
+  title: string;
+  detail?: string;
+  /** Pantalla donde se resuelve la tarea. */
+  href: string;
+};
+
+export type SellerRequestItemRecord = {
+  id: string;
+  title: string;
+  buyerCompanyName: string;
+  city?: string | null;
+  quantity?: string | null;
+  createdAt: string;
+  /** Ya le mandó cotización. */
+  quoted: boolean;
+};
+
+export type SellerConversationItemRecord = {
+  id: string;
+  buyerCompanyName: string;
+  contextTitle: string;
+  lastMessage?: string | null;
+  unreadCount: number;
+  /** Respuesta que propone ATARIA; el vendedor la revisa antes de mandarla. */
+  suggestedReply?: string | null;
+};
+
+export type SellerQuoteItemRecord = {
+  id: string;
+  requestId: string;
+  title: string;
+  buyerCompanyName: string;
+  status: QuoteRecord['status'];
+  totalLabel?: string | null;
+  validUntil?: string | null;
+};
+
+export type SellerQuoteDraftRecord = {
+  requestId: string;
+  title: string;
+  buyerCompanyName: string;
+  lines: { product: string; quantity: string; unitPrice?: number | null; currency: string }[];
+  leadTimeDays?: number | null;
+  notes?: string | null;
+};
+
+/** Tarjetas que ATARIA puede mostrar debajo de su respuesta. */
+export type SellerAdvisorCardRecord =
+  | { kind: 'summary'; summary: SellerDailySummaryRecord }
+  | { kind: 'requests'; items: SellerRequestItemRecord[] }
+  | { kind: 'conversations'; items: SellerConversationItemRecord[] }
+  | { kind: 'quotes'; items: SellerQuoteItemRecord[] }
+  | { kind: 'quote_draft'; draft: SellerQuoteDraftRecord }
+  | { kind: 'clients'; items: { id: string; name: string; city?: string | null; openRequests: number; lastContactAt?: string | null }[] };
+
+export type SellerAdvisorTurnRecord = {
+  intent:
+    | 'summary'
+    | 'list_requests'
+    | 'list_messages'
+    | 'reply_message'
+    | 'list_quotes'
+    | 'draft_quote'
+    | 'list_clients'
+    | 'help'
+    | 'other';
+  reply: string;
+  cards: SellerAdvisorCardRecord[];
+  /** Respuestas rápidas que ATARIA ofrece a continuación. */
+  suggestions?: string[];
+};
+
+export type SellerAdvisorTurnPayload = {
+  messages: { role: 'user' | 'assistant'; text: string }[];
+  image?: { data: string; mediaType: 'image/jpeg' };
+  document?: { data: string; mediaType: 'application/pdf'; name: string };
+};
+
 export type AdvisorSupplierSellersRecord = {
   supplierCompanyId: string;
   supplierName: string;
@@ -2024,6 +2128,17 @@ export const atarApi = {
   },
   advisorSendToSeller(payload: AdvisorDispatchPayload & { supplierCompanyId: string; sellerUserId?: string }, token: string) {
     return request<AdvisorDispatchRecord>('/assistant/advisor/send-to-seller', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  /** ATARIA de ventas: resumen del día (ver docs/ataria-ventas.md). */
+  sellerAdvisorSummary(token: string) {
+    return request<SellerDailySummaryRecord>('/assistant/seller/summary', undefined, token);
+  },
+  /** ATARIA de ventas: un turno de la conversación (ver docs/ataria-ventas.md). */
+  sellerAdvisorTurn(payload: SellerAdvisorTurnPayload, token: string) {
+    return request<SellerAdvisorTurnRecord>('/assistant/seller/turn', {
       method: 'POST',
       body: JSON.stringify(payload),
     }, token);

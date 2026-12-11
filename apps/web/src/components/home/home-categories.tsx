@@ -23,13 +23,22 @@ function ArrowIcon() {
   );
 }
 
-/** Tarjetas de categorías del inicio, con los nombres del país elegido. */
-export default function HomeCategories() {
+/**
+ * Tarjetas de categorías del inicio, con los nombres del país elegido.
+ * Productos las reusa: filtra con `visible` y cambia el destino con `hrefFor`.
+ */
+export default function HomeCategories({
+  visible,
+  hrefFor,
+}: {
+  visible?: (key: HomeCardKey) => boolean;
+  hrefFor?: (key: HomeCardKey) => string;
+} = {}) {
   const { region } = useRegion();
   return (
     <div className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-5 lg:gap-5">
-      {CATEGORIES.map((item, index) => {
-        const cat = { ...item, ...homeCardText(item.key, region ?? null) };
+      {CATEGORIES.filter((item) => !visible || visible(item.key)).map((item, index) => {
+        const cat = { ...item, ...homeCardText(item.key, region ?? null), href: hrefFor ? hrefFor(item.key) : item.href };
         return (
         <Reveal key={cat.key} delay={index * 80}>
         <Link

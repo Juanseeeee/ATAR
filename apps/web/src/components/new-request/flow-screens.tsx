@@ -82,7 +82,7 @@ export function FlowHeader({ crumb, title, text }: { crumb: string; title: strin
 }
 
 export function AtariaAvatar() {
-  return <Image alt="ATARIA" className="h-10 w-10 shrink-0 object-contain" height={40} src="/botatar.png?v=2" unoptimized width={40} />;
+  return <Image alt="ATARIA" className="h-10 w-10 shrink-0 object-contain" height={40} src="/botatar.png?v=3" unoptimized width={40} />;
 }
 
 export function Bubble({ from, children }: { from: 'ataria' | 'me'; children: ReactNode }) {

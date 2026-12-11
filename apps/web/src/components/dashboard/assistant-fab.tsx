@@ -26,7 +26,7 @@ function BotAvatar({ className = 'h-full w-full' }: { className?: string }) {
       alt="ATARIA"
       className={`${className} object-contain`}
       height={80}
-      src="/botatar.png?v=2"
+      src="/botatar.png?v=3"
       unoptimized
       width={80}
     />
@@ -131,6 +131,9 @@ export default function AssistantFab() {
   if (pathname?.endsWith('/mensajes')) {
     return null;
   }
+  // En el inicio de ventas (que ya es ATARIA) no se muestra el botón flotante,
+  // que tapaba la barra de escribir; se abre igual desde "Iniciar chat" del menú.
+  const hideTrigger = pathname === '/dashboard/proveedor';
 
   function startTour(tourId: string) {
     if (introVisible) {
@@ -344,7 +347,7 @@ export default function AssistantFab() {
             </form>
           </div>
         </div>
-      ) : (
+      ) : hideTrigger ? null : (
         <>
           {introVisible && !touring ? (
             <div
