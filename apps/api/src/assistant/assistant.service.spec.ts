@@ -215,6 +215,21 @@ describe('AssistantService', () => {
     await expect(service.turn(supplier, { messages })).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('la voz (dictado y lectura) la usan también el dueño de la proveedora y el vendedor', async () => {
+    const { service, elevenLabs } = build(turn({}));
+    elevenLabs.speak.mockResolvedValue(Buffer.from('mp3'));
+    const audioBase64 = Buffer.alloc(200, 1).toString('base64');
+    for (const role of [MembershipRole.SUPPLIER, MembershipRole.SELLER]) {
+      const user = {
+        userId: `u-${role}`,
+        email: 'v@example.com',
+        memberships: [{ role, companyId: 's1', companyType: CompanyType.SUPPLIER }],
+      } as AuthUser;
+      await expect(service.transcribe(user, { audioBase64, mimeType: 'audio/webm' })).resolves.toEqual({ text: 'mil big bags' });
+      await expect(service.speak(user, { text: 'Tenés 2 mensajes sin responder.' })).resolves.toMatchObject({ mimeType: 'audio/mpeg' });
+    }
+  });
+
   it('corta por limite de uso', async () => {
     const { service } = build(turn({}));
     const audioBase64 = Buffer.alloc(200, 1).toString('base64');

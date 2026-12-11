@@ -188,11 +188,14 @@ export default function SiteFooter() {
           <div className="mt-12 flex flex-col gap-4 border-t border-white/10 pt-6 text-xs text-white/50 sm:flex-row sm:items-center sm:justify-between">
             <p>© 2026 ATAR. Todos los derechos reservados.</p>
             <div className="flex flex-wrap items-center gap-x-8 gap-y-2">
-              <Link className="transition hover:text-white" href="#">
+              <Link className="transition hover:text-white" href="/legal/terminos">
                 Términos y condiciones
               </Link>
-              <Link className="transition hover:text-white" href="#">
+              <Link className="transition hover:text-white" href="/legal/privacidad">
                 Política de privacidad
+              </Link>
+              <Link className="transition hover:text-white" href="/legal/cookies">
+                Política de cookies
               </Link>
               <span className="inline-flex items-center gap-1.5 text-white/70">
                 <GlobeIcon />
