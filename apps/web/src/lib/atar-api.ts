@@ -1340,6 +1340,12 @@ export type SellerInvitationResult = {
   emailSent: boolean;
 };
 
+export type PasswordResetInfo = {
+  email: string;
+  firstName: string;
+  expiresAt: string;
+};
+
 export type SellerInvitationInfo = {
   email: string;
   firstName: string;
@@ -1676,7 +1682,78 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
+/**
+ * Cache de lecturas en el navegador.
+ *
+ * - Deduplicación: si dos partes de la pantalla piden lo mismo a la vez (el
+ *   menú y la página, por ejemplo), sale UNA sola llamada.
+ * - Cache corto (CACHE_TTL_MS) solo para datos que cambian poco, así navegar
+ *   entre secciones no vuelve a esperar a la API. Cualquier escritura
+ *   (POST/PUT/PATCH/DELETE) lo vacía, para no mostrar datos viejos después de
+ *   una acción. Lo que llega en tiempo real (chat, notificaciones) no se cachea.
+ */
+const CACHE_TTL_MS = 15_000;
+const CACHEABLE_PREFIXES = [
+  '/auth/me',
+  '/companies/workspaces',
+  '/companies/profile',
+  '/companies/team',
+  '/companies/metrics',
+  '/companies/customers',
+  '/requests/inbox',
+  '/requests/open',
+  '/quotes/mine',
+  '/positioning',
+  '/billing/fee-rates',
+  '/catalog/',
+  '/users/suppliers',
+];
+const inflightReads = new Map<string, Promise<unknown>>();
+const cachedReads = new Map<string, { at: number; data: unknown }>();
+
+/** Vacía el cache de lecturas (se llama solo ante cualquier escritura). */
+export function invalidateApiCache() {
+  cachedReads.clear();
+}
+
 async function request<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  if (method !== 'GET') {
+    invalidateApiCache();
+    try {
+      return await rawRequest<T>(path, init, token);
+    } finally {
+      // Lo que se haya leído mientras tanto también puede estar viejo.
+      invalidateApiCache();
+    }
+  }
+
+  const headers = init?.headers as Record<string, string> | undefined;
+  const key = [path, token ?? '', headers?.['X-Company-Id'] ?? getActiveCompanyId() ?? ''].join('|');
+  const cacheable = CACHEABLE_PREFIXES.some((prefix) => path.startsWith(prefix));
+  if (cacheable) {
+    const hit = cachedReads.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      return hit.data as T;
+    }
+  }
+  const pending = inflightReads.get(key);
+  if (pending) {
+    return pending as Promise<T>;
+  }
+  const promise = rawRequest<T>(path, init, token)
+    .then((data) => {
+      if (cacheable) cachedReads.set(key, { at: Date.now(), data });
+      return data;
+    })
+    .finally(() => {
+      inflightReads.delete(key);
+    });
+  inflightReads.set(key, promise);
+  return promise;
+}
+
+async function rawRequest<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
   try {
     const response = await fetch(`${API_URL}${path}`, {
       ...init,
@@ -1876,6 +1953,35 @@ export const atarApi = {
       method: 'POST',
       body: JSON.stringify({ password }),
     });
+  },
+  /** Público: pide el link de "olvidé mi contraseña" (responde igual exista o no la cuenta). */
+  requestPasswordReset(email: string) {
+    return request<{ ok: boolean }>('/auth/password/forgot', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+  /** Público: datos del link de recuperación (o error si venció / ya se usó). */
+  getPasswordReset(resetToken: string) {
+    return request<PasswordResetInfo>(`/auth/password/reset/${encodeURIComponent(resetToken)}`);
+  },
+  /** Público: guarda la nueva contraseña y deja la sesión iniciada. */
+  resetPassword(resetToken: string, password: string) {
+    return request<AuthResponse>(`/auth/password/reset/${encodeURIComponent(resetToken)}`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+  /** Todos los numeritos del menú del proveedor en una sola llamada. */
+  getSupplierCounters(token: string) {
+    return request<{
+      openRequestsCount: number;
+      myQuotesCount: number;
+      activeOrdersCount: number;
+      unreadMessagesCount: number;
+      unreadNotificationsCount: number;
+      billingPendingCount: number;
+    }>('/dashboard/supplier-counters', undefined, token);
   },
   getBillingSummary(token: string) {
     return request<BillingSummaryRecord>('/billing/me/summary', undefined, token);

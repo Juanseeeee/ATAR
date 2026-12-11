@@ -1,4 +1,5 @@
-﻿import {
+﻿import { invalidateAuthUser } from './auth-user-cache';
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -71,6 +72,7 @@ export class AuthService {
         data: { acceptedAt: new Date() },
       }),
     ]);
+    invalidateAuthUser(invitation.userId);
     const user = await this.usersService.findByEmail(invitation.user.email);
     return this.buildAuthResponse(user);
   }
@@ -133,6 +135,11 @@ export class AuthService {
     }
 
     return this.serializeUser(user);
+  }
+
+  /** Sesión (token + usuario) para alguien ya verificado por otro medio, p. ej. un link de recuperación. */
+  async sessionForEmail(email: string) {
+    return this.buildAuthResponse(await this.usersService.findByEmail(email));
   }
 
   private async buildAuthResponse(user: Awaited<ReturnType<UsersService['findByEmail']>>) {

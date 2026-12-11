@@ -1,5 +1,8 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Una sola consulta (JOIN) por include anidado: con la base en otra region
+  // cada ida y vuelta cuesta ~100-200 ms, asi que esto acelera toda la API.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {
@@ -193,6 +196,7 @@ model User {
   sellerCommissions              SellerCommission[]
   sellerInvitations              SellerInvitation[]      @relation("InvitedSeller")
   sellerInvitationsSent          SellerInvitation[]      @relation("InvitationCreator")
+  passwordResetTokens            PasswordResetToken[]
 }
 
 model Company {
@@ -1130,4 +1134,18 @@ model SellerInvitation {
 
   @@index([userId])
   @@index([companyId])
+}
+
+/// Link de "Olvidé mi contraseña". En la base va solo el hash del token;
+/// vence en 1 hora y sirve una sola vez.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

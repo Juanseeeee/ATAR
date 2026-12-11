@@ -1,3 +1,4 @@
+import { invalidateAuthUser } from '../auth/auth-user-cache';
 import {
   BadRequestException,
   ForbiddenException,
@@ -342,6 +343,7 @@ export class RepresentationService {
         data: { status: UserStatus.ACTIVE },
       }),
     ]);
+    invalidateAuthUser(request.sellerUserId);
 
     const sellerName = this.fullName(request.seller);
 

@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { invalidateAuthUser } from '../auth/auth-user-cache';
 import {
   Prisma,
   MembershipRole,
@@ -200,7 +201,8 @@ export class CompaniesService {
   async team(user: AuthUser, activeCompanyId?: string) {
     const workspace = assertManager(resolveSupplierWorkspace(user, activeCompanyId));
 
-    const memberships = await this.prisma.membership.findMany({
+    // Las cuatro lecturas son independientes: en paralelo.
+    const membershipsPromise = this.prisma.membership.findMany({
       where: {
         companyId: workspace.companyId,
         role: { in: TEAM_ROLES },
@@ -210,24 +212,13 @@ export class CompaniesService {
       },
     });
 
-    const sellers = new Map<string, (typeof memberships)[number]['user'] & { roles: MembershipRole[] }>();
-    for (const membership of memberships) {
-      const current = sellers.get(membership.userId);
-      if (current) {
-        current.roles.push(membership.role);
-        continue;
-      }
-
-      sellers.set(membership.userId, { ...membership.user, roles: [membership.role] });
-    }
-
-    const assignments = await this.prisma.requestAssignment.findMany({
+    const assignmentsPromise = this.prisma.requestAssignment.findMany({
       where: { supplierCompanyId: workspace.companyId },
       select: { sellerUserId: true, status: true },
     });
-    const pendingInvitations = await this.invitations.pendingByUser(workspace.companyId);
+    const pendingInvitationsPromise = this.invitations.pendingByUser(workspace.companyId);
 
-    const quotes = await this.prisma.quote.findMany({
+    const quotesPromise = this.prisma.quote.findMany({
       where: { supplierCompanyId: workspace.companyId },
       select: {
         amount: true,
@@ -242,6 +233,24 @@ export class CompaniesService {
         },
       },
     });
+
+    const [memberships, assignments, pendingInvitations, quotes] = await Promise.all([
+      membershipsPromise,
+      assignmentsPromise,
+      pendingInvitationsPromise,
+      quotesPromise,
+    ]);
+
+    const sellers = new Map<string, (typeof memberships)[number]['user'] & { roles: MembershipRole[] }>();
+    for (const membership of memberships) {
+      const current = sellers.get(membership.userId);
+      if (current) {
+        current.roles.push(membership.role);
+        continue;
+      }
+
+      sellers.set(membership.userId, { ...membership.user, roles: [membership.role] });
+    }
 
     return Array.from(sellers.values()).map((seller) => {
       const own = assignments.filter((assignment) => assignment.sellerUserId === seller.id);
@@ -306,6 +315,7 @@ export class CompaniesService {
       data: { status: UserStatus.ACTIVE },
     });
 
+    invalidateAuthUser(memberUserId);
     return { userId: memberUserId, status: UserStatus.ACTIVE };
   }
 
@@ -337,6 +347,7 @@ export class CompaniesService {
       }),
     ]);
     await this.invitations.revokeForMember(workspace.companyId, memberUserId);
+    invalidateAuthUser(memberUserId);
 
     return { userId: memberUserId, removed: true };
   }

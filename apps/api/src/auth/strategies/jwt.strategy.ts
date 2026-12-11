@@ -1,4 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { getCachedAuthUser, setCachedAuthUser } from '../auth-user-cache';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { UserStatus } from '@prisma/client';
@@ -29,6 +30,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
    * representa.
    */
   async validate(payload: { sub: string; email: string }): Promise<AuthUser> {
+    const cached = getCachedAuthUser(payload.sub);
+    if (cached) return cached;
+
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       select: {
@@ -49,7 +53,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Sesion invalida.');
     }
 
-    return {
+    const authUser: AuthUser = {
       userId: user.id,
       email: user.email,
       memberships: user.memberships.map((membership) => ({
@@ -58,5 +62,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         companyType: membership.company.type,
       })),
     };
+    setCachedAuthUser(authUser);
+    return authUser;
   }
 }

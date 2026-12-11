@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   atarApi,
-  type ConversationRecord,
   type InboxQuery,
   type QuoteRecord,
   type RequestAssignmentRecord,
@@ -63,7 +62,12 @@ export function useBuyerDashboardData() {
       return null;
     }
 
-    const user = await atarApi.me(storedSession.accessToken);
+    // Sesión y datos en paralelo (antes era en cadena: una espera menos).
+    setSession(storedSession);
+    const [user, buyerRequests] = await Promise.all([
+      atarApi.me(storedSession.accessToken),
+      atarApi.getBuyerRequests(storedSession.accessToken).catch(() => null),
+    ]);
 
     const nextSession = {
       accessToken: storedSession.accessToken,
@@ -79,8 +83,7 @@ export function useBuyerDashboardData() {
       return nextSession;
     }
 
-    const buyerRequests = await atarApi.getBuyerRequests(storedSession.accessToken);
-    setRequests(buyerRequests);
+    setRequests(buyerRequests ?? (await atarApi.getBuyerRequests(storedSession.accessToken)));
     return nextSession;
   }, [router]);
 
@@ -141,7 +144,13 @@ export function useSupplierDashboardData() {
       return null;
     }
 
-    const user = await atarApi.me(storedSession.accessToken);
+    // Sesión y datos en paralelo (antes era en cadena: una espera menos).
+    setSession(storedSession);
+    const [user, prefetchedRequests, prefetchedQuotes] = await Promise.all([
+      atarApi.me(storedSession.accessToken),
+      atarApi.getOpenRequests(storedSession.accessToken).catch(() => null),
+      atarApi.getSupplierQuotes(storedSession.accessToken).catch(() => null),
+    ]);
 
     const nextSession = {
       accessToken: storedSession.accessToken,
@@ -156,9 +165,10 @@ export function useSupplierDashboardData() {
       return nextSession;
     }
 
+    // Si alguna falló, se reintenta para mostrar el error real.
     const [requests, quotes] = await Promise.all([
-      atarApi.getOpenRequests(storedSession.accessToken),
-      atarApi.getSupplierQuotes(storedSession.accessToken),
+      prefetchedRequests ?? atarApi.getOpenRequests(storedSession.accessToken),
+      prefetchedQuotes ?? atarApi.getSupplierQuotes(storedSession.accessToken),
     ]);
     setOpenRequests(requests);
     setMyQuotes(quotes);
@@ -230,26 +240,24 @@ export function useSupplierInbox(query?: InboxQuery) {
       return null;
     }
 
-    const user = await atarApi.me(storedSession.accessToken);
+    // Todo en paralelo: sesión, bandeja, métricas y equipo (antes eran tres
+    // esperas en cadena). El equipo solo existe para gerentes: un vendedor
+    // recibe 403 y sigue con la lista vacía.
+    setSession(storedSession);
+    const parsedQuery = JSON.parse(queryKey) as InboxQuery;
+    const [user, inbox, metricsResult, teamResult] = await Promise.all([
+      atarApi.me(storedSession.accessToken),
+      atarApi.getSupplierInbox(parsedQuery, storedSession.accessToken),
+      atarApi.getSupplierMetrics(storedSession.accessToken),
+      atarApi.getSupplierTeam(storedSession.accessToken).catch(() => [] as TeamMemberRecord[]),
+    ]);
     const nextSession = { accessToken: storedSession.accessToken, user };
     saveSession(nextSession);
     setSession(nextSession);
 
-    const parsedQuery = JSON.parse(queryKey) as InboxQuery;
-    const [inbox, metricsResult] = await Promise.all([
-      atarApi.getSupplierInbox(parsedQuery, storedSession.accessToken),
-      atarApi.getSupplierMetrics(storedSession.accessToken),
-    ]);
-
     setAssignments(inbox);
     setMetrics(metricsResult);
-
-    // El equipo solo existe para gerentes; un vendedor recibe 403 y sigue.
-    try {
-      setTeam(await atarApi.getSupplierTeam(storedSession.accessToken));
-    } catch {
-      setTeam([]);
-    }
+    setTeam(teamResult);
 
     return nextSession;
   }, [queryKey, router]);
@@ -317,31 +325,16 @@ export function useSupplierWorkspaceCounters({
       return;
     }
 
-    const token = accessToken;
-    const requestsPromise = openRequests
-      ? Promise.resolve(openRequests)
-      : atarApi.getOpenRequests(token);
-    const quotesPromise = myQuotes
-      ? Promise.resolve(myQuotes)
-      : atarApi.getSupplierQuotes(token);
-
     try {
-      const [requests, quotes, conversations, notifications, billing] = await Promise.all([
-        requestsPromise,
-        quotesPromise,
-        atarApi.getConversations(undefined, token),
-        atarApi.getNotifications({ limit: 1 }, token),
-        // Si falla (o es vendedor) no bloquea el resto de los contadores.
-        atarApi.getBillingSummary(token).catch(() => null),
-      ]);
-
+      // Una sola llamada: la API calcula todos los contadores en paralelo
+      // (antes eran 5-6 pedidos desde el navegador en cada pantalla).
+      const result = await atarApi.getSupplierCounters(accessToken);
       setCounters({
-        openRequestsCount: requests.length,
-        myQuotesCount: quotes.length,
-        activeOrdersCount: quotes.filter((quote) => quote.request?.order).length,
-        unreadMessagesCount: sumUnreadMessages(conversations),
-        unreadNotificationsCount: notifications.unreadCount,
-        billingPendingCount: billing?.pendingCount ?? 0,
+        ...result,
+        openRequestsCount: openRequests?.length ?? result.openRequestsCount,
+        myQuotesCount: myQuotes?.length ?? result.myQuotesCount,
+        activeOrdersCount:
+          myQuotes?.filter((quote) => quote.request?.order).length ?? result.activeOrdersCount,
       });
     } catch {
       setCounters((current) => ({
@@ -370,10 +363,6 @@ export function useSupplierWorkspaceCounters({
   }, [refreshCounters]);
 
   return counters;
-}
-
-function sumUnreadMessages(conversations: ConversationRecord[]) {
-  return conversations.reduce((total, conversation) => total + conversation.unreadCount, 0);
 }
 
 /**
