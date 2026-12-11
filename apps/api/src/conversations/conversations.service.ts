@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -11,6 +12,7 @@ import {
   NotificationType,
   Prisma,
 } from '@prisma/client';
+import { ElevenLabsClient } from '../assistant/elevenlabs.client';
 import type { AuthUser } from '../auth/auth-user.interface';
 import {
   listWorkspaceCompanyIds,
@@ -52,10 +54,13 @@ type ConversationWithRelations = Prisma.ConversationGetPayload<{
 
 @Injectable()
 export class ConversationsService {
+  private readonly logger = new Logger(ConversationsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversationsGateway: ConversationsGateway,
     private readonly notificationsService: NotificationsService,
+    private readonly elevenLabs: ElevenLabsClient,
   ) {}
 
   async list(user: AuthUser, query: ListConversationsQueryDto, activeCompanyId?: string) {
@@ -429,8 +434,10 @@ export class ConversationsService {
     }
 
     const participant = await this.resolveParticipant(user, conversation);
+    const isVoiceNote =
+      Boolean(dto.voiceNote && dto.attachmentBase64) && (dto.attachmentMimeType ?? '').startsWith('audio/');
 
-    await this.prisma.$transaction([
+    const [createdMessage] = await this.prisma.$transaction([
       this.prisma.conversationMessage.create({
         data: {
           conversationId: id,
@@ -442,6 +449,7 @@ export class ConversationsService {
           attachmentMimeType: dto.attachmentMimeType,
           attachmentSize: dto.attachmentSize,
           attachmentBase64: dto.attachmentBase64,
+          attachmentDurationSec: isVoiceNote ? (dto.attachmentDurationSec ?? null) : null,
           emailNotificationQueuedAt: new Date(),
         },
       }),
@@ -458,6 +466,11 @@ export class ConversationsService {
       buyerCompanyId: conversation.buyerCompanyId,
       supplierCompanyId: conversation.supplierCompanyId,
     });
+
+    if (isVoiceNote) {
+      // En segundo plano: el mensaje ya se ve; la transcripción llega después.
+      void this.transcribeVoiceNote(createdMessage.id, conversation, dto);
+    }
 
     if (options.notify === false) {
       return this.findOne(user, id, {});
@@ -491,7 +504,11 @@ export class ConversationsService {
         ? `/dashboard/proveedor/mensajes?c=${id}`
         : `/dashboard/comprador/mensajes?c=${id}`;
     const senderCompanyName = participant.companyName?.trim() || 'La otra parte';
-    const preview = trimmedBody.length > 160 ? `${trimmedBody.slice(0, 157).trimEnd()}...` : trimmedBody;
+    const preview = isVoiceNote
+      ? '🎤 Mensaje de voz'
+      : trimmedBody.length > 160
+        ? `${trimmedBody.slice(0, 157).trimEnd()}...`
+        : trimmedBody;
 
     // Fire-and-forget: el push/email no debe demorar la respuesta del envio.
     // La notificacion se coalesce por conversacion ("Nuevo mensaje de X (2)").
@@ -516,6 +533,37 @@ export class ConversationsService {
       .catch(() => undefined);
 
     return this.findOne(user, id, {});
+  }
+
+  /**
+   * Pasa a texto una nota de voz y la guarda en el mensaje. Si ElevenLabs no
+   * está configurado o falla, la nota queda solo como audio.
+   */
+  private async transcribeVoiceNote(
+    messageId: string,
+    conversation: { id: string; buyerCompanyId: string; supplierCompanyId: string },
+    dto: SendMessageDto,
+  ) {
+    if (!this.elevenLabs.canTranscribe || !dto.attachmentBase64) return;
+    try {
+      const audio = Buffer.from(dto.attachmentBase64, 'base64');
+      const mimeType = (dto.attachmentMimeType ?? 'audio/webm').split(';')[0];
+      const text = (await this.elevenLabs.transcribe(audio, mimeType)).trim();
+      if (!text) return;
+      await this.prisma.conversationMessage.update({
+        where: { id: messageId },
+        data: { voiceTranscript: text.slice(0, 8000) },
+      });
+      this.conversationsGateway.emitConversationUpdated({
+        id: conversation.id,
+        buyerCompanyId: conversation.buyerCompanyId,
+        supplierCompanyId: conversation.supplierCompanyId,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo transcribir la nota de voz ${messageId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   async markAsRead(user: AuthUser, id: string) {
@@ -776,7 +824,14 @@ export class ConversationsService {
         lastMessage: lastMessage
           ? {
               id: lastMessage.id,
-              body: lastMessage.body,
+              // Un mensaje sin texto (nota de voz o archivo) igual tiene vista previa.
+              body:
+                lastMessage.body ||
+                (lastMessage.attachmentMimeType?.startsWith('audio/')
+                  ? '🎤 Mensaje de voz'
+                  : lastMessage.attachmentName
+                    ? `📎 ${lastMessage.attachmentName}`
+                    : ''),
               createdAt: lastMessage.createdAt,
               senderRole: lastMessage.senderRole,
               senderCompanyName: lastMessage.senderCompanyName,
@@ -792,6 +847,8 @@ export class ConversationsService {
               attachmentMimeType: message.attachmentMimeType,
               attachmentSize: message.attachmentSize,
               attachmentBase64: message.attachmentBase64,
+              attachmentDurationSec: message.attachmentDurationSec,
+              voiceTranscript: message.voiceTranscript,
               emailNotificationQueuedAt: message.emailNotificationQueuedAt,
               createdAt: message.createdAt,
               buyerReadAt: message.buyerReadAt,
