@@ -96,7 +96,16 @@ type NavGroup = { title?: string; items: NavItem[] };
  * inferior). Entre 1024 y 1280 px queda como una columna de íconos para no
  * quitarle ancho al contenido; desde 1280 px muestra los textos.
  */
-export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }: { notificationCount?: number; messageCount?: number }) {
+export default function BuyerSidebar({
+  notificationCount = 0,
+  messageCount = 0,
+  requestsBadge = 0,
+}: {
+  notificationCount?: number;
+  messageCount?: number;
+  /** Compras con algo pendiente (emitir OC, confirmar recepción). */
+  requestsBadge?: number;
+}) {
   const pathname = usePathname() ?? '';
   // Producto reducido a "compradores + vendedores": Panel, Cotizaciones,
   // Pedidos y Favoritos se ocultan del menú (las rutas siguen existiendo).
@@ -105,7 +114,7 @@ export default function BuyerSidebar({ notificationCount = 0, messageCount = 0 }
       items: [
         { label: 'Mensajes', href: '/dashboard/comprador/mensajes', icon: 'chat', tour: 'nav-mensajes', badge: messageCount },
         { label: 'Proveedores', href: '/dashboard/comprador/proveedores', icon: 'users', tour: 'nav-proveedores' },
-        { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file', tour: 'nav-solicitudes' },
+        { label: 'Mis solicitudes', href: '/dashboard/comprador/solicitudes', icon: 'file', tour: 'nav-solicitudes', badge: requestsBadge },
       ],
     },
     {

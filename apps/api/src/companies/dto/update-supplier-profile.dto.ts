@@ -46,6 +46,12 @@ export class UpdateSupplierProfileDto {
   @MaxLength(40)
   taxCondition?: string;
 
+  // Direccion fiscal: sale en los PDF (cotizacion, orden de compra).
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  address?: string;
+
   @IsOptional()
   @IsInt()
   @Min(0)

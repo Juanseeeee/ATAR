@@ -2,7 +2,9 @@ import type {
   ConversationRecord,
   QuoteRecord,
   RequestRecord,
+  SellerAdvisorCommissionItem,
   SellerAdvisorTurnRecord,
+  SellerCommissionsResponse,
   SellerConversationItemRecord,
   SellerDailySummaryRecord,
   SellerQuoteItemRecord,
@@ -25,6 +27,8 @@ export type SellerData = {
   openRequests: RequestRecord[];
   myQuotes: QuoteRecord[];
   conversations: ConversationRecord[];
+  /** Comisiones de vendedores (null si no se pudieron leer). */
+  commissions?: SellerCommissionsResponse | null;
 };
 
 const BASE = '/dashboard/proveedor';
@@ -168,10 +172,111 @@ export function summarySpeech(firstName: string, summary: SellerDailySummaryReco
 
 const HELP_SUGGESTIONS = ['¿Qué solicitudes nuevas tengo?', 'Mensajes sin leer', 'Cotizaciones para seguir', 'Mis clientes'];
 
+/** { ARS: 1500, USD: 20 } → "$ 1.500 y US$ 20"; vacío → "$ 0". */
+export function totalsLabel(totals: Record<string, number> | undefined) {
+  const entries = Object.entries(totals ?? {}).filter(([, value]) => value > 0);
+  if (!entries.length) return '$ 0';
+  return entries
+    .map(([currency, value]) =>
+      new Intl.NumberFormat('es-AR', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value),
+    )
+    .join(' y ');
+}
+
+function hasAmount(totals: Record<string, number> | undefined) {
+  return Object.values(totals ?? {}).some((value) => value > 0);
+}
+
+/** Suma de totales por moneda. */
+function addTotals(target: Record<string, number>, source: Record<string, number>) {
+  for (const [currency, value] of Object.entries(source)) target[currency] = (target[currency] ?? 0) + value;
+  return target;
+}
+
+/** El vendedor nombrado en la pregunta ("¿cuánto le debo a Juan?"), si hay uno. */
+function findSeller(q: string, sellers: SellerCommissionsResponse['bySeller']) {
+  const words = new Set(q.split(/[^a-z0-9]+/).filter((word) => word.length > 2));
+  return sellers.find((seller) =>
+    normalize(seller.name ?? '')
+      .split(/\s+/)
+      .some((part) => part.length > 2 && words.has(part)),
+  );
+}
+
+/** "¿Cuánto le debo a X?", "¿cuánto generó en comisiones?", "mis comisiones". */
+function commissionsTurn(q: string, data: SellerData): SellerAdvisorTurnRecord {
+  const commissions = data.commissions;
+  if (!commissions) {
+    return {
+      intent: 'commissions',
+      reply: 'No pude leer las comisiones en este momento. Probá de nuevo en un ratito o miralas en la sección Comisiones.',
+      cards: [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const toItem = (seller: SellerCommissionsResponse['bySeller'][number]): SellerAdvisorCommissionItem => ({
+    sellerName: seller.name ?? 'Vendedor',
+    pendingLabel: totalsLabel(seller.pending),
+    paidLabel: totalsLabel(seller.paid),
+    count: seller.count,
+  });
+
+  // Vendedor: sus propias comisiones.
+  if (!commissions.canManage) {
+    const { pending, paid } = commissions.totals;
+    const generated = addTotals(addTotals({}, pending), paid);
+    return {
+      intent: 'commissions',
+      reply: hasAmount(generated)
+        ? `Generaste ${totalsLabel(generated)} en comisiones: ${totalsLabel(pending)} pendientes de cobro y ${totalsLabel(paid)} ya cobradas.`
+        : 'Todavía no generaste comisiones. Se generan cuando un cliente acepta una cotización tuya.',
+      cards: commissions.bySeller.length ? [{ kind: 'commissions', items: commissions.bySeller.map(toItem) }] : [],
+      suggestions: ['Cotizaciones para seguir', '¿Qué solicitudes nuevas tengo?'],
+    };
+  }
+
+  // Dueño: lo que le debe a un vendedor en particular o a todo el equipo.
+  const seller = findSeller(q, commissions.bySeller);
+  if (seller) {
+    const generated = addTotals(addTotals({}, seller.pending), seller.paid);
+    const name = seller.name ?? 'Ese vendedor';
+    return {
+      intent: 'commissions',
+      reply: hasAmount(seller.pending)
+        ? `Le debés ${totalsLabel(seller.pending)} a ${name} en comisiones pendientes. En total generó ${totalsLabel(generated)} en ${plural(seller.count, 'operación', 'operaciones')}, de los que ya le pagaste ${totalsLabel(seller.paid)}.`
+        : `No le debés nada a ${name}. En total generó ${totalsLabel(generated)} en comisiones, todas pagadas.`,
+      cards: [{ kind: 'commissions', items: [toItem(seller)] }],
+      suggestions: ['¿Cuánto debo de comisiones en total?', 'Cotizaciones para seguir'],
+    };
+  }
+  const { pending, paid } = commissions.totals;
+  if (!commissions.bySeller.length) {
+    return {
+      intent: 'commissions',
+      reply: 'Tus vendedores todavía no generaron comisiones. Se generan cuando un cliente acepta una cotización de un vendedor.',
+      cards: [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  return {
+    intent: 'commissions',
+    reply: hasAmount(pending)
+      ? `Les debés ${totalsLabel(pending)} en comisiones a tus vendedores y ya pagaste ${totalsLabel(paid)}. Te dejo el detalle por vendedor.`
+      : `No tenés comisiones pendientes de pago. Ya les pagaste ${totalsLabel(paid)} a tus vendedores.`,
+    cards: [{ kind: 'commissions', items: commissions.bySeller.map(toItem) }],
+    suggestions: commissions.bySeller.slice(0, 2).map((item) => `¿Cuánto le debo a ${(item.name ?? 'mi vendedor').split(' ')[0]}?`),
+  };
+}
+
 /** Un turno de la conversación, respondido con los datos del vendedor. */
 export function mockSellerTurn(text: string, data: SellerData, firstName: string): SellerAdvisorTurnRecord {
   const q = normalize(text);
   const has = (...words: string[]) => words.some((word) => q.includes(word));
+
+  // Antes que "pendiente" del resumen: "comisiones pendientes" es de plata.
+  if (has('comision', 'le debo', 'les debo', 'cuanto debo', 'cuanto gano', 'cuanto genero', 'cuanto cobro')) {
+    return commissionsTurn(q, data);
+  }
 
   if (has('resumen', 'como arranco', 'que tengo hoy', 'pendiente', 'tareas')) {
     const summary = buildSellerSummary(data);
@@ -300,7 +405,7 @@ export function mockSellerTurn(text: string, data: SellerData, firstName: string
 
   return {
     intent: 'help',
-    reply: 'Puedo mostrarte las solicitudes nuevas, los mensajes sin leer, tus cotizaciones y clientes, o armarte el borrador de una cotización. ¿Qué necesitás?',
+    reply: 'Puedo mostrarte las solicitudes nuevas, los mensajes sin leer, tus cotizaciones, clientes y comisiones, o armarte el borrador de una cotización. ¿Qué necesitás?',
     cards: [],
     suggestions: HELP_SUGGESTIONS,
   };

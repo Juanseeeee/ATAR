@@ -7,6 +7,7 @@ import { AssistantModule } from './assistant/assistant.module';
 import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { DocumentsModule } from './documents/documents.module';
 import { PositioningModule } from './positioning/positioning.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { CompaniesModule } from './companies/companies.module';
@@ -34,6 +35,7 @@ import { UsersModule } from './users/users.module';
     BillingModule,
     PositioningModule,
     DashboardModule,
+    DocumentsModule,
     CatalogModule,
     CompaniesModule,
     ConversationsModule,

@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
 import { LoadingState } from '@/components/ui/spinner';
 import { formatCurrency } from '@/lib/format';
 import { formatRequestCode } from '@/lib/request-code';
@@ -468,13 +469,9 @@ export default function BuyerOrdersPage() {
                       >
                         Ver detalle
                       </Link>
-                      <button className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-500 hover:bg-slate-50" type="button">
-                        <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
-                          <path d="M12 5h.01" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />
-                          <path d="M12 12h.01" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />
-                          <path d="M12 19h.01" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" />
-                        </svg>
-                      </button>
+                      {request.awardedQuoteId ? (
+                        <DocumentPdfButton className="h-9 whitespace-nowrap px-3 text-xs" id={request.id} kind="order" label="Orden PDF" />
+                      ) : null}
                     </div>
                   </div>
                 </div>

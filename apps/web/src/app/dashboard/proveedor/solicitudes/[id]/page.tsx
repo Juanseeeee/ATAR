@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import SupplierDashboardShell from '@/components/dashboard/supplier-dashboard-shell';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
 import {
   ApiError,
   atarApi,
@@ -632,6 +633,12 @@ export default function SupplierRequestDetailPage() {
           </div>
         ) : (
           <>
+            {/* Documentos en PDF: la solicitud del cliente y, si ya cotizó, su cotización. */}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <DocumentPdfButton kind="request" id={request.id} />
+              {existingQuote ? <DocumentPdfButton kind="quote" id={existingQuote.id} /> : null}
+              {existingQuote?.status === 'AWARDED' ? <DocumentPdfButton kind="order" id={request.id} /> : null}
+            </div>
             {/* Escritorio: a la izquierda lo que pide el comprador y, a la derecha,
                 el formulario de cotización siempre a la vista. Mobile: una columna
                 y el formulario se abre desde la barra de abajo. */}

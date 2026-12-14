@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
 import LocationPicker, { localityLabel } from '@/components/location/location-picker';
+import { CompanyDocumentDataForm } from '@/components/settings/company-document-data-form';
 import { atarApi, type CompanyLocationRecord, type LocalityRecord } from '@/lib/atar-api';
 import { useBuyerDashboardData } from '@/lib/dashboard-hooks';
 import { getPrimaryCompanyName, getUserFullName } from '@/lib/session';
@@ -258,6 +259,11 @@ export default function BuyerSettingsPage() {
               {locationMessage.text}
             </p>
           ) : null}
+        </section>
+
+        <section className="py-5">
+          <h2 className={sectionTitle}>Datos de tu empresa</h2>
+          <CompanyDocumentDataForm side="buyer" token={accessToken} />
         </section>
 
         <section data-tour="settings-preferences" className="py-5">

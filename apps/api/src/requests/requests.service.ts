@@ -620,8 +620,8 @@ export class RequestsService {
         roles: [MembershipRole.SUPPLIER],
         excludeUserId: user.userId,
         type: NotificationType.QUOTE_AWARDED,
-        title: 'Cotizacion adjudicada',
-        detail: `${request.title} fue adjudicada a tu empresa.`,
+        title: 'Ganaste la cotizacion',
+        detail: `${request.title} fue adjudicada a tu empresa. Falta que el comprador emita la orden de compra: te avisamos apenas llegue.`,
         href: `/dashboard/proveedor/cotizaciones/${selectedQuote.id}`,
         metadata: {
           requestId: id,
@@ -765,13 +765,13 @@ export class RequestsService {
       },
       ISSUE_ORDER: {
         type: NotificationType.ORDER_ISSUED,
-        title: 'Orden emitida',
-        detail: `${buyerCompanyName ?? 'El comprador'} emitio la orden comercial para ${request.title}.`,
+        title: 'Recibiste la orden de compra',
+        detail: `${buyerCompanyName ?? 'El comprador'} emitio la orden de compra de ${request.title}. Confirmala para empezar a preparar el pedido.`,
       },
       CONFIRM_RECEIPT: {
         type: NotificationType.REQUEST_COMPLETED,
-        title: 'Pedido completado',
-        detail: `${buyerCompanyName ?? 'El comprador'} confirmo la recepcion de ${request.title}. Operacion completada.`,
+        title: 'Operacion completada',
+        detail: `${buyerCompanyName ?? 'El comprador'} confirmo que recibio ${request.title}. La operacion quedo cerrada.`,
       },
     };
     const { type: notificationType, title: notificationTitle, detail: notificationDetail } =
@@ -785,7 +785,11 @@ export class RequestsService {
         type: notificationType,
         title: notificationTitle,
         detail: notificationDetail,
-        href: `/dashboard/proveedor/cotizaciones/${request.awardedQuote.id}`,
+        // Desde la OC, el seguimiento del proveedor vive en Pedidos.
+        href:
+          action === 'START_NEGOTIATION'
+            ? `/dashboard/proveedor/cotizaciones/${request.awardedQuote.id}`
+            : `/dashboard/proveedor/pedidos/${id}`,
         metadata: {
           requestId: id,
           quoteId: request.awardedQuote.id,
@@ -944,15 +948,12 @@ export class RequestsService {
       throw new ForbiddenException('Solo el proveedor adjudicado puede actualizar el cumplimiento de esta orden.');
     }
 
-    // El proveedor adjudicado puede empezar a mover el pedido aunque el
-    // comprador todavia no haya emitido la orden: en ese caso la orden se abre
-    // en este mismo paso, con los mismos datos que generaria el comprador.
-    const opensOrder =
-      !request.order &&
-      (request.status === RequestStatus.AWARDED || request.status === RequestStatus.NEGOTIATING);
-
-    if (!opensOrder && (!request.order || request.status !== RequestStatus.ORDER_ISSUED)) {
-      throw new BadRequestException('La solicitud debe estar adjudicada para actualizar su cumplimiento.');
+    // La orden de compra la emite el comprador: sin OC el proveedor no puede
+    // arrancar (asi el flujo queda claro para los dos lados).
+    if (!request.order || request.status !== RequestStatus.ORDER_ISSUED) {
+      throw new BadRequestException(
+        'Todavia falta que el comprador emita la orden de compra. Te avisamos apenas llegue.',
+      );
     }
 
     const transition = this.resolveFulfillmentTransition(
@@ -961,40 +962,14 @@ export class RequestsService {
     );
 
     await this.prisma.$transaction([
-      ...(opensOrder
-        ? [
-            this.prisma.purchaseOrder.create({
-              data: {
-                requestId: id,
-                orderNumber: this.generateOrderNumber(id),
-                fulfillmentStatus: transition.nextStatus,
-              },
-            }),
-            this.prisma.request.update({
-              where: { id },
-              data: { status: RequestStatus.ORDER_ISSUED },
-            }),
-            this.prisma.requestEvent.create({
-              data: {
-                requestId: id,
-                type: RequestEventType.ORDER_ISSUED,
-                title: 'Orden emitida',
-                detail: `${supplierCompanyName ?? 'El proveedor adjudicado'} abrio la orden al comenzar a gestionar el pedido.`,
-                actorRole: MembershipRole.SUPPLIER,
-                actorCompanyName: supplierCompanyName ?? undefined,
-              },
-            }),
-          ]
-        : [
-            this.prisma.purchaseOrder.update({
-              where: {
-                requestId: id,
-              },
-              data: {
-                fulfillmentStatus: transition.nextStatus,
-              },
-            }),
-          ]),
+      this.prisma.purchaseOrder.update({
+        where: {
+          requestId: id,
+        },
+        data: {
+          fulfillmentStatus: transition.nextStatus,
+        },
+      }),
       this.prisma.requestEvent.create({
         data: {
           requestId: id,
@@ -1038,8 +1013,15 @@ export class RequestsService {
       roles: [MembershipRole.BUYER],
       excludeUserId: user.userId,
       type: NotificationType.FULFILLMENT_UPDATED,
-      title: transition.title,
-      detail: `${supplierCompanyName ?? 'El proveedor adjudicado'} actualizo el estado operativo de ${request.title}.`,
+      title:
+        transition.nextStatus === OrderFulfillmentStatus.DELIVERED
+          ? 'Pedido entregado: confirma la recepcion'
+          : transition.title,
+      detail: this.buyerFulfillmentDetail(
+        transition.nextStatus,
+        supplierCompanyName ?? 'El proveedor',
+        request.title,
+      ),
       href: `/dashboard/comprador/solicitudes/${id}`,
       metadata: {
         requestId: id,
@@ -1290,6 +1272,26 @@ export class RequestsService {
       title: 'Pedido entregado',
       detailSuffix: 'confirmo la entrega del pedido',
     };
+  }
+
+  /** Texto del aviso al comprador en cada etapa del pedido. */
+  private buyerFulfillmentDetail(
+    status: OrderFulfillmentStatus,
+    supplierName: string,
+    title: string,
+  ) {
+    switch (status) {
+      case OrderFulfillmentStatus.CONFIRMED:
+        return `${supplierName} confirmo tu orden de compra de ${title}. Ya esta en marcha.`;
+      case OrderFulfillmentStatus.IN_PRODUCTION:
+        return `${supplierName} empezo a preparar ${title}.`;
+      case OrderFulfillmentStatus.DISPATCHED:
+        return `${supplierName} despacho ${title}. Cuando lo recibas, confirmalo en ATAR.`;
+      case OrderFulfillmentStatus.DELIVERED:
+        return `${supplierName} marco ${title} como entregado. Confirma que lo recibiste para cerrar la operacion.`;
+      default:
+        return `${supplierName} actualizo el estado de ${title}.`;
+    }
   }
 
   private generateOrderNumber(requestId: string) {

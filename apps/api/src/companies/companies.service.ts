@@ -108,6 +108,7 @@ export class CompaniesService {
         legalName: true,
         taxId: true,
         taxCondition: true,
+        address: true,
         city: true,
         country: true,
         type: true,
@@ -183,6 +184,7 @@ export class CompaniesService {
     if (dto.legalName !== undefined) companyData.legalName = text(dto.legalName);
     if (dto.taxId !== undefined) companyData.taxId = text(dto.taxId);
     if (dto.taxCondition !== undefined) companyData.taxCondition = text(dto.taxCondition);
+    if (dto.address !== undefined) companyData.address = text(dto.address);
     if (Object.keys(companyData).length > 0) {
       await this.prisma.company.update({
         where: { id: workspace.companyId },

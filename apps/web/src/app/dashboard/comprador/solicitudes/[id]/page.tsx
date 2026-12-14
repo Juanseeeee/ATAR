@@ -5,6 +5,9 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
+import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
+import { buyerOrderStep } from '@/lib/order-flow';
 import { SupplierAvatar } from '@/components/quotes/supplier-avatar';
 import { LoadingState } from '@/components/ui/spinner';
 import { formatRequestCode } from '@/lib/request-code';
@@ -326,6 +329,8 @@ export default function BuyerRequestDetailPage() {
   });
 
   const requestId = typeof params.id === 'string' ? params.id : '';
+  // "¿Emitimos la orden de compra?": se abre apenas se asigna la compra.
+  const [issueDialog, setIssueDialog] = useState<{ justAwarded: boolean } | null>(null);
 
   const syncRequestState = useCallback(
     async (accessToken: string) => {
@@ -362,10 +367,15 @@ export default function BuyerRequestDetailPage() {
           return;
         }
 
-        await syncRequestState(fresh.accessToken);
-        // Vuelta desde el comparador después de asignar la compra.
-        if (!cancelled && new URLSearchParams(window.location.search).get('asignada') === '1') {
-          setMessage('Listo, asignaste la compra. El proveedor ya recibió la notificación.');
+        const detail = await syncRequestState(fresh.accessToken);
+        // Vuelta desde el comparador después de asignar la compra (?asignada=1)
+        // o desde el aviso "falta emitir la orden de compra" (?emitir=1).
+        const query = new URLSearchParams(window.location.search);
+        if (!cancelled && (query.get('asignada') === '1' || query.get('emitir') === '1')) {
+          const pendingOrder = detail.status === 'AWARDED' || detail.status === 'NEGOTIATING';
+          if (pendingOrder) {
+            setIssueDialog({ justAwarded: query.get('asignada') === '1' });
+          }
           window.history.replaceState(null, '', window.location.pathname);
         }
       } catch (detailError) {
@@ -457,7 +467,7 @@ export default function BuyerRequestDetailPage() {
       setMessage(null);
       await atarApi.awardQuote(request.id, { quoteId: quote.id }, session.accessToken);
       await syncRequestState(session.accessToken);
-      setMessage(`Le asignaste la compra a ${name}. Ahora emití la orden de compra.`);
+      setIssueDialog({ justAwarded: true });
     } catch (awardError) {
       setError(awardError instanceof Error ? awardError.message : 'No se pudo asignar la compra.');
     } finally {
@@ -578,19 +588,9 @@ export default function BuyerRequestDetailPage() {
       return { title: 'Operación completada', text: 'Recibiste el pedido y el ciclo de esta solicitud está cerrado.' };
     }
     if (awardedQuote) {
-      if (request.status === 'ORDER_ISSUED') {
-        return {
-          title: request.order?.fulfillmentStatus === 'DELIVERED' ? 'Pedido entregado' : 'Pedido en curso',
-          text:
-            request.order?.fulfillmentStatus === 'DELIVERED'
-              ? 'El proveedor marcó el pedido como entregado. Confirmá la recepción para cerrar la operación.'
-              : 'El proveedor está preparando tu pedido. Acá ves en qué etapa está.',
-        };
-      }
-      return {
-        title: 'Compra asignada',
-        text: 'Emití la orden de compra para que el proveedor empiece a preparar el pedido.',
-      };
+      // Mismo texto que las alertas de arriba y los avisos.
+      const step = buyerOrderStep(request);
+      if (step) return { title: step.title, text: step.text };
     }
     if (comparableQuotes.length === 0) {
       return {
@@ -732,70 +732,6 @@ export default function BuyerRequestDetailPage() {
   }, [actionsOpen]);
 
   /** Abre el diálogo de impresión con las especificaciones (Guardar como PDF). */
-  function handleDownloadSpecs() {
-    if (!request) {
-      return;
-    }
-    const esc = (value: string) =>
-      value.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
-    const items = request.items ?? [];
-    const productsHtml = items.length
-      ? items
-          .map((item, index) => {
-            const specs = (item.specifications ?? '')
-              .split('\n')
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) => `<li>${esc(line)}</li>`)
-              .join('');
-            const qty = item.quantity ? `${item.quantity} ${esc(item.unit ?? 'u.')}` : 'Cantidad a definir';
-            return `<section class="prod"><h3>${index + 1}. ${esc(item.productName)}</h3>
-              <p class="muted">${esc(item.category ?? request.category ?? '')} · ${qty}</p>
-              ${specs ? `<ul>${specs}</ul>` : '<p class="muted">Sin especificaciones adicionales.</p>'}</section>`;
-          })
-          .join('')
-      : `<p>${esc(request.description ?? 'Sin especificaciones.')}</p>`;
-
-    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8" />
-      <title>${esc(request.title ?? 'Solicitud')}</title>
-      <style>
-        body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0f172a;margin:40px;line-height:1.5}
-        h1{font-size:22px;margin:0 0 4px} h3{font-size:15px;margin:0 0 2px}
-        .muted{color:#64748b;font-size:12px;margin:2px 0 8px}
-        .prod{border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;margin:12px 0}
-        ul{margin:6px 0 0;padding-left:18px} li{font-size:13px;margin:2px 0}
-        .head{border-bottom:2px solid #1847ff;padding-bottom:10px;margin-bottom:16px}
-      </style></head><body>
-      <div class="head"><h1>${esc(request.title ?? 'Solicitud de cotización')}</h1>
-      <p class="muted">${esc(formatRequestCode(request.id))} · ${esc(request.category ?? '')}</p></div>
-      ${productsHtml}
-      <script>window.onload=function(){window.print();}</script>
-      </body></html>`;
-
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-    const doc = iframe.contentWindow?.document;
-    if (!doc) {
-      document.body.removeChild(iframe);
-      return;
-    }
-    doc.open();
-    doc.write(html);
-    doc.close();
-    // Limpieza tras dar tiempo al diálogo de impresión.
-    window.setTimeout(() => {
-      if (iframe.parentNode) {
-        iframe.parentNode.removeChild(iframe);
-      }
-    }, 60_000);
-  }
-
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#eef1f7] text-slate-950">
@@ -860,15 +796,15 @@ export default function BuyerRequestDetailPage() {
                 </h1>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                className="hidden h-10 items-center gap-2 rounded-[10px] border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 sm:inline-flex"
-                onClick={handleDownloadSpecs}
-                type="button"
-              >
-                <DetailIcon type="file" />
-                Descargar PDF
-              </button>
+            <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+              {request ? (
+                <>
+                  <DocumentPdfButton className="h-10 rounded-[10px]" id={request.id} kind="request" label="Solicitud PDF" />
+                  {awardedQuote ? (
+                    <DocumentPdfButton className="h-10 rounded-[10px]" id={request.id} kind="order" label="Orden de compra PDF" />
+                  ) : null}
+                </>
+              ) : null}
               <div className="relative" ref={actionsRef}>
                 <button
                   aria-expanded={actionsOpen}
@@ -893,16 +829,6 @@ export default function BuyerRequestDetailPage() {
                       type="button"
                     >
                       Editar solicitud
-                    </button>
-                    <button
-                      className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-[13px] font-medium text-slate-700 transition hover:bg-slate-50"
-                      onClick={() => {
-                        setActionsOpen(false);
-                        handleDownloadSpecs();
-                      }}
-                      type="button"
-                    >
-                      Descargar especificaciones
                     </button>
                     {quotes.length > 0 ? (
                       <Link className="flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-left text-[13px] font-medium text-slate-700 transition hover:bg-slate-50" href={compareHref}>
@@ -1085,10 +1011,10 @@ export default function BuyerRequestDetailPage() {
                     <button
                       className="inline-flex h-10 items-center justify-center rounded-[10px] bg-white px-4 text-[13.5px] font-bold text-[#1238d6] transition hover:bg-[#eef3ff] disabled:opacity-60"
                       disabled={Boolean(progressingAction)}
-                      onClick={() => void handleProgress('ISSUE_ORDER')}
+                      onClick={() => setIssueDialog({ justAwarded: false })}
                       type="button"
                     >
-                      {progressingAction === 'ISSUE_ORDER' ? 'Emitiendo…' : 'Emitir orden de compra'}
+                      Emitir orden de compra
                     </button>
                     {request.status === 'AWARDED' ? (
                       <button
@@ -1422,6 +1348,24 @@ export default function BuyerRequestDetailPage() {
           </aside>
         </div>
       </div>
+      {request ? (
+        <IssueOrderDialog
+          justAwarded={issueDialog?.justAwarded}
+          onClose={() => {
+            setIssueDialog(null);
+            setMessage('Te queda pendiente emitir la orden de compra: sin ella el proveedor no puede empezar.');
+          }}
+          onIssued={() => {
+            setIssueDialog(null);
+            setMessage('Orden de compra emitida y enviada al proveedor. Te avisamos cuando la confirme.');
+            if (session?.accessToken) void syncRequestState(session.accessToken);
+          }}
+          open={Boolean(issueDialog)}
+          requestId={request.id}
+          supplierName={awardedQuote?.supplierCompany?.name}
+          token={session?.accessToken}
+        />
+      ) : null}
     </main>
   );
 }

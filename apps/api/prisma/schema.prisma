@@ -219,6 +219,11 @@ model Company {
    * usan las compradoras (chat, selector de empresa, listados).
    */
   logoUrl                  String?
+  /**
+   * Direccion fiscal: sale impresa en los documentos (solicitud de pedido,
+   * cotizacion, orden de compra). Sin telefono ni mail: el contacto va por ATAR.
+   */
+  address                  String?
   type                     CompanyType
   country                  String                    @default("AR")
   city                     String?

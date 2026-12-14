@@ -16,6 +16,7 @@ import { SUPPLIER_COUNTERS_REFRESH_EVENT } from '@/lib/dashboard-hooks';
 import ChatQuoteDialog from './chat-quote-dialog';
 import { formatSeconds, useVoiceNoteRecorder, voiceNoteExtension, type VoiceNote } from './use-voice-note-recorder';
 import { loadSession, type WebSession } from '@/lib/session';
+import { base64ToBlob, openBlob } from '@/lib/open-file';
 import {
   DashboardCard,
   DashboardEmptyState,
@@ -880,18 +881,24 @@ export default function ConversationPanel({
                           ) : null}
                         </div>
                       ) : item.attachmentBase64 && item.attachmentName ? (
-                        <a
-                          className={`mt-1.5 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold ${
+                        // Blob y no data: URL, que en el celular no abre (Safari/Chrome lo bloquean).
+                        <button
+                          className={`mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-semibold ${
                             isOwn ? 'bg-white/15 text-white' : 'bg-indigo-50 text-indigo-700'
                           }`}
-                          download={item.attachmentName}
-                          href={`data:${item.attachmentMimeType ?? 'application/octet-stream'};base64,${item.attachmentBase64}`}
+                          onClick={() =>
+                            openBlob(
+                              base64ToBlob(item.attachmentBase64 as string, item.attachmentMimeType ?? 'application/octet-stream'),
+                              item.attachmentName as string,
+                            )
+                          }
+                          type="button"
                         >
                           <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24">
                             <path d="M14 2H7a2 2 0 00-2 2v16a2 2 0 002 2h10a2 2 0 002-2V8zM14 2v6h5" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
                           </svg>
-                          {item.attachmentName}
-                        </a>
+                          <span className="truncate">{item.attachmentName}</span>
+                        </button>
                       ) : null}
                       <div className={`mt-0.5 flex items-center justify-end gap-1 text-[10.5px] ${isOwn ? 'text-indigo-100' : 'text-slate-400'}`}>
                         {formatTime(item.createdAt)}

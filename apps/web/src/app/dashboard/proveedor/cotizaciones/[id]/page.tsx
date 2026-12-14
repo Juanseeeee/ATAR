@@ -6,6 +6,9 @@ import { useParams, useRouter } from 'next/navigation';
 import ConversationPanel from '@/components/chat/conversation-panel';
 import { LoadingState } from '@/components/ui/spinner';
 import SupplierDashboardShell from '@/components/dashboard/supplier-dashboard-shell';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
+import { OrderStepCard } from '@/components/orders/order-step';
+import { supplierOrderStep } from '@/lib/order-flow';
 import { atarApi, type QuoteRecord } from '@/lib/atar-api';
 import {
   canAccessDashboard,
@@ -188,6 +191,26 @@ export default function SupplierQuoteDetailPage() {
 
       {error ? <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-100 px-4 py-3 text-sm text-rose-700">{error}</div> : null}
 
+      {/* Si ganó: qué falta para terminar la venta (OC, confirmarla, despachar...). */}
+      {quote?.status === 'AWARDED' && quote.request
+        ? (() => {
+            const step = supplierOrderStep({
+              requestId: quote.requestId,
+              quoteId: quote.id,
+              title: quote.request.productName ?? quote.request.title,
+              buyerName: quote.request.buyerCompany?.name ?? null,
+              requestStatus: quote.request.status,
+              fulfillmentStatus: quote.request.order?.fulfillmentStatus ?? null,
+            });
+            return step ? (
+              <OrderStepCard
+                className="mt-4"
+                step={step.cta?.href.includes('/cotizaciones/') ? { ...step, cta: undefined } : step}
+              />
+            ) : null;
+          })()
+        : null}
+
       {loading ? (
         <div className={`${card} mt-5`}>
           <LoadingState label="Cargando detalle de cotización..." />
@@ -299,6 +322,13 @@ export default function SupplierQuoteDetailPage() {
 
             <h2 className="mt-5 text-[15px] font-bold text-slate-950">Observaciones</h2>
             <p className="mt-1 text-sm leading-6 text-slate-600">{quote.technicalComment ?? 'Sin comentario técnico adicional.'}</p>
+
+            <h2 className="mt-5 text-[15px] font-bold text-slate-950">Documentos</h2>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <DocumentPdfButton kind="quote" id={quote.id} />
+              <DocumentPdfButton kind="request" id={quote.requestId} />
+              {quote.status === 'AWARDED' ? <DocumentPdfButton kind="order" id={quote.requestId} /> : null}
+            </div>
 
             {/* Editar: reutiliza el formulario del detalle de la solicitud, que
                 ya abre con los datos de esta cotización cargados. */}
