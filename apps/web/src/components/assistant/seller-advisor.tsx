@@ -10,6 +10,7 @@ import {
   type RequestRecord,
   type SellerAdvisorCardRecord,
   type SellerAdvisorTurnRecord,
+  type SellerCommissionsResponse,
   type SellerDailySummaryRecord,
   type SellerQuoteDraftRecord,
 } from '@/lib/atar-api';
@@ -141,6 +142,7 @@ export default function SellerAdvisor({
   const tone: AtariaTone = isSeller ? 'green' : 'violet';
   const narrow = useNarrowScreen();
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [commissions, setCommissions] = useState<SellerCommissionsResponse | null>(null);
   const [summary, setSummary] = useState<SellerDailySummaryRecord | null>(null);
   const [firstToday, setFirstToday] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -155,10 +157,10 @@ export default function SellerAdvisor({
   const entriesRef = useRef<Entry[]>([]);
   const greetedRef = useRef(false);
 
-  const data: SellerData = { openRequests, myQuotes, conversations };
+  const data: SellerData = { openRequests, myQuotes, conversations, commissions };
   const dataRef = useRef(data);
   useEffect(() => {
-    dataRef.current = { openRequests, myQuotes, conversations };
+    dataRef.current = { openRequests, myQuotes, conversations, commissions };
     entriesRef.current = entries;
   });
 
@@ -170,6 +172,22 @@ export default function SellerAdvisor({
       .getConversations(undefined, token)
       .then((value) => {
         if (!cancelled) setConversations(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Comisiones de vendedores ("¿cuánto le debo a…?"). El dueño ve las de
+  // todo el equipo; el vendedor, las suyas.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .getSellerCommissions(token)
+      .then((value) => {
+        if (!cancelled) setCommissions(value);
       })
       .catch(() => undefined);
     return () => {
@@ -739,6 +757,36 @@ function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; f
   }
   if (card.kind === 'quote_draft') {
     return <QuoteDraftCard draft={card.draft} />;
+  }
+  if (card.kind === 'commissions') {
+    return (
+      <div className={cardBox}>
+        <ul className="divide-y divide-slate-100">
+          {card.items.map((item) => (
+            <li className="flex flex-wrap items-center gap-3 px-4 py-3" key={item.sellerName}>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[12px] font-bold text-emerald-700">
+                {item.sellerName.slice(0, 2).toUpperCase()}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14.5px] font-semibold text-slate-900">{item.sellerName}</span>
+                <span className="block truncate text-[12.5px] text-slate-500">
+                  {item.count} {item.count === 1 ? 'operación' : 'operaciones'} · pagado {item.paidLabel}
+                </span>
+              </span>
+              <span className="text-right">
+                <span className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">Pendiente</span>
+                <span className="block text-[15px] font-bold text-slate-900">{item.pendingLabel}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="border-t border-slate-100 px-4 py-2.5">
+          <Link className="text-[13px] font-semibold text-indigo-600 hover:text-indigo-500" href={`${BASE}/comisiones`}>
+            Ver el detalle en Comisiones
+          </Link>
+        </div>
+      </div>
+    );
   }
   return (
     <ul className={`${cardBox} divide-y divide-slate-100`}>

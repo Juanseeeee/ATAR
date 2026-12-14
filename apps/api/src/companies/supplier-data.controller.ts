@@ -17,6 +17,7 @@ import type { WorkspaceSide } from '../common/workspace.util';
 import {
   RateSupplierDto,
   ReferencePriceDto,
+  UpdateCompanyDocumentDataDto,
   UpdateCompanyLocationDto,
 } from './dto/supplier-data.dto';
 import { SupplierDataService } from './supplier-data.service';
@@ -49,6 +50,31 @@ export class SupplierDataController {
     @ActiveCompanyId() activeCompanyId?: string,
   ) {
     return this.data.setLocation(user, side(sideParam), dto, activeCompanyId);
+  }
+
+  /** Datos fiscales y de contacto para los PDF. `?side=buyer|supplier`. */
+  @Get('document-data')
+  getDocumentData(
+    @CurrentUser() user: AuthUser,
+    @Query('side') sideParam?: string,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.data.getDocumentData(user, side(sideParam), activeCompanyId);
+  }
+
+  @Put('document-data')
+  updateDocumentData(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateCompanyDocumentDataDto,
+    @Query('side') sideParam?: string,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.data.updateDocumentData(
+      user,
+      side(sideParam),
+      dto,
+      activeCompanyId,
+    );
   }
 
   @Get('reference-prices')

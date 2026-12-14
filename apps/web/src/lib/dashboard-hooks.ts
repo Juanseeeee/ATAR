@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { buyerOrderStep, type OrderStep, type SupplierOrderFacts } from './order-flow';
 import { useRouter } from 'next/navigation';
 import {
   atarApi,
@@ -28,6 +29,8 @@ export type SupplierWorkspaceCounters = {
   unreadNotificationsCount: number;
   /** Cosas por pagarle a ATAR (comisiones, plan, liquidaciones). Solo dueño. */
   billingPendingCount: number;
+  /** Ventas ganadas todavía abiertas: guían al proveedor paso a paso. */
+  orderSteps: SupplierOrderFacts[];
 };
 
 export const SUPPLIER_COUNTERS_REFRESH_EVENT = 'atar:supplier-counters-refresh';
@@ -308,6 +311,7 @@ export function useSupplierWorkspaceCounters({
     unreadMessagesCount: 0,
     unreadNotificationsCount: 0,
     billingPendingCount: 0,
+    orderSteps: [],
   });
 
   useEffect(() => {
@@ -331,6 +335,7 @@ export function useSupplierWorkspaceCounters({
       const result = await atarApi.getSupplierCounters(accessToken);
       setCounters({
         ...result,
+        orderSteps: result.orderSteps ?? [],
         openRequestsCount: openRequests?.length ?? result.openRequestsCount,
         myQuotesCount: myQuotes?.length ?? result.myQuotesCount,
         activeOrdersCount:
@@ -441,4 +446,39 @@ export function useBuyerUnreadMessages(accessToken?: string | null, pathname?: s
   }, [refresh]);
 
   return count;
+}
+
+/**
+ * Lo pendiente de las compras del comprador (emitir la OC, confirmar la
+ * recepción...). Alimenta la franja de alertas y el numerito del menú.
+ */
+export function useBuyerOrderAlerts(accessToken?: string | null, pathname?: string | null) {
+  const [alerts, setAlerts] = useState<Array<{ key: string; quoteId: string | null; step: OrderStep }>>([]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let cancelled = false;
+    const load = () =>
+      atarApi
+        .getBuyerRequests(accessToken)
+        .then((requests) => {
+          if (cancelled) return;
+          setAlerts(
+            requests.flatMap((request) => {
+              const step = buyerOrderStep(request);
+              return step?.alert ? [{ key: request.id, quoteId: request.awardedQuoteId ?? null, step }] : [];
+            }),
+          );
+        })
+        // Silencioso: las alertas simplemente no se actualizan.
+        .catch(() => undefined);
+    void load();
+    const timer = window.setInterval(() => void load(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [accessToken, pathname]);
+
+  return alerts;
 }

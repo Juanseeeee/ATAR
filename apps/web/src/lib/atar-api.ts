@@ -1,3 +1,4 @@
+import type { SupplierOrderFacts } from './order-flow';
 import { withoutHiddenCategories } from './hidden-categories';
 import { FALLBACK_REQUEST_CATEGORIES } from './request-catalog-fallback';
 
@@ -915,7 +916,16 @@ export type SellerAdvisorCardRecord =
   | { kind: 'conversations'; items: SellerConversationItemRecord[] }
   | { kind: 'quotes'; items: SellerQuoteItemRecord[] }
   | { kind: 'quote_draft'; draft: SellerQuoteDraftRecord }
-  | { kind: 'clients'; items: { id: string; name: string; city?: string | null; openRequests: number; lastContactAt?: string | null }[] };
+  | { kind: 'clients'; items: { id: string; name: string; city?: string | null; openRequests: number; lastContactAt?: string | null }[] }
+  | { kind: 'commissions'; items: SellerAdvisorCommissionItem[] };
+
+/** Comisiones de un vendedor, para la tarjeta de ATARIA. */
+export type SellerAdvisorCommissionItem = {
+  sellerName: string;
+  pendingLabel: string;
+  paidLabel: string;
+  count: number;
+};
 
 export type SellerAdvisorTurnRecord = {
   intent:
@@ -926,6 +936,7 @@ export type SellerAdvisorTurnRecord = {
     | 'list_quotes'
     | 'draft_quote'
     | 'list_clients'
+    | 'commissions'
     | 'help'
     | 'other';
   reply: string;
@@ -964,6 +975,25 @@ export type LocalityRecord = {
   latitude: number;
   longitude: number;
 };
+
+/** Datos fiscales y dirección que salen en los PDF de la empresa. */
+export type CompanyDocumentDataRecord = {
+  id: string;
+  name: string;
+  legalName: string | null;
+  taxId: string | null;
+  taxCondition: string | null;
+  address: string | null;
+  city: string | null;
+  province: string | null;
+  logoUrl: string | null;
+};
+
+export type CompanyDocumentDataPayload = Partial<
+  Pick<CompanyDocumentDataRecord, 'legalName' | 'taxId' | 'taxCondition' | 'address'>
+>;
+
+export type DocumentPdfKind = 'request' | 'quote' | 'order';
 
 export type CompanyLocationRecord = {
   id: string;
@@ -1159,6 +1189,7 @@ export type SupplierProfileRecord = {
   legalName: string | null;
   taxId: string | null;
   taxCondition: string | null;
+  address?: string | null;
   city: string | null;
   country: string;
   type: CompanyType;
@@ -1187,6 +1218,7 @@ export type UpdateSupplierProfileInput = Partial<{
   legalName: string;
   taxId: string;
   taxCondition: string;
+  address: string;
   leadTimeDays: number;
   minimumOrder: number;
   about: string;
@@ -1825,6 +1857,24 @@ async function rawRequest<T>(path: string, init?: RequestInit, token?: string): 
   }
 }
 
+/** Baja un PDF de la API (documentos) como Blob, con su nombre de archivo. */
+async function fetchPdf(path: string, method: 'GET' | 'POST', token: string, fallbackName: string) {
+  const response = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(getActiveCompanyId() ? { 'X-Company-Id': getActiveCompanyId() as string } : {}),
+    },
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    await parseResponse(response);
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const fileName = /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallbackName;
+  return { blob: await response.blob(), fileName };
+}
+
 function buildQuery(params?: Record<string, string | undefined>) {
   if (!params) {
     return '';
@@ -2033,6 +2083,7 @@ export const atarApi = {
       unreadMessagesCount: number;
       unreadNotificationsCount: number;
       billingPendingCount: number;
+      orderSteps?: SupplierOrderFacts[];
     }>('/dashboard/supplier-counters', undefined, token);
   },
   getBillingSummary(token: string) {
@@ -2321,6 +2372,33 @@ export const atarApi = {
   },
   searchLocalities(query: string) {
     return request<LocalityRecord[]>(`/locations/search${buildQuery({ q: query })}`);
+  },
+  getDocumentData(side: 'buyer' | 'supplier', token: string) {
+    return request<CompanyDocumentDataRecord>(`/companies/document-data?side=${side}`, undefined, token);
+  },
+  updateDocumentData(side: 'buyer' | 'supplier', payload: CompanyDocumentDataPayload, token: string) {
+    return request<CompanyDocumentDataRecord>(`/companies/document-data?side=${side}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }, token);
+  },
+  /**
+   * PDF de solicitud de pedido, cotización u orden de compra. `id` es el de
+   * la solicitud (request/order) o el de la cotización (quote).
+   */
+  getDocumentPdf(kind: DocumentPdfKind, id: string, token: string) {
+    const path = { request: 'requests', quote: 'quotes', order: 'orders' }[kind];
+    return fetchPdf(`/documents/${path}/${encodeURIComponent(id)}`, 'GET', token, `${path}-${id}.pdf`);
+  },
+  /** El comprador emite la orden de compra; devuelve su PDF. */
+  issueOrder(requestId: string, token: string) {
+    invalidateApiCache();
+    return fetchPdf(
+      `/documents/orders/${encodeURIComponent(requestId)}/issue`,
+      'POST',
+      token,
+      `orden-de-compra-${requestId}.pdf`,
+    );
   },
   getCompanyLocation(side: 'buyer' | 'supplier', token: string) {
     return request<CompanyLocationRecord>(`/companies/location?side=${side}`, undefined, token);

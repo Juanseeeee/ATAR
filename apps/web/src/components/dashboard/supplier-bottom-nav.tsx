@@ -8,6 +8,9 @@ import { useWorkspace } from '@/components/auth/workspace-provider';
 import CompanyLogo from '@/components/dashboard/company-logo';
 import { getPrimaryCompanyName, getUserFullName } from '@/lib/session';
 import WorkspaceSwitcher from '@/components/dashboard/workspace-switcher';
+import type { SupplierWorkspaceCounters } from '@/lib/dashboard-hooks';
+import { isPlatformAdmin } from '@/lib/session';
+import { POSITIONING_HREF, SUPPLIER_NAV_ITEMS, supplierNavBadge, type SupplierNavItem } from '@/lib/supplier-nav';
 
 type IconName =
   | 'home'
@@ -122,23 +125,7 @@ function Icon({ name, className = 'h-5 w-5' }: { name: IconName; className?: str
   );
 }
 
-// Producto "un vendedor + sus clientes": Pedidos, Catálogo, Producción,
-// Estadísticas, Facturación y Mis empresas quedan fuera del menú (las rutas
-// siguen existiendo). Configuración es administración: solo la ve un manager.
-const DRAWER_ITEMS: { label: string; href: string; icon: IconName; managerOnly?: boolean }[] = [
-  { label: 'Asistente / Inicio', href: '/dashboard/proveedor', icon: 'home' },
-  { label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
-  { label: 'Panel', href: '/dashboard/proveedor/panel', icon: 'box' },
-  { label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
-  { label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
-  { label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
-  { label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
-  { label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
-  { label: 'Notificaciones', href: '/dashboard/proveedor/notificaciones', icon: 'bell' },
-  { label: 'Configuración', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
-];
-
-export default function SupplierBottomNav() {
+export default function SupplierBottomNav({ counters }: { counters?: SupplierWorkspaceCounters }) {
   const pathname = usePathname();
   const router = useRouter();
   const { signOut, session } = useAuth();
@@ -151,6 +138,20 @@ export default function SupplierBottomNav() {
   const { activeWorkspace, workspaces, hasMultipleWorkspaces, selectWorkspace, isManager } = useWorkspace();
   const userName = session ? getUserFullName(session.user) : 'Mi cuenta';
   const companyName = activeWorkspace?.company.name ?? (session ? getPrimaryCompanyName(session.user) : 'Mi empresa');
+  // Mismo menú que en escritorio (lib/supplier-nav).
+  const drawerItems: SupplierNavItem[] = [
+    ...SUPPLIER_NAV_ITEMS.filter((item) => !item.managerOnly || isManager),
+    ...(session && isPlatformAdmin(session.user)
+      ? [{ section: 'ATAR', label: 'Panel de ATAR', href: '/dashboard/admin', icon: 'wallet' as const }]
+      : []),
+  ];
+  // El botón "Más" avisa si adentro hay algo pendiente (facturación, avisos).
+  const pendingInDrawer = drawerItems.some(
+    (item) =>
+      !['/dashboard/proveedor/solicitudes', '/dashboard/proveedor/cotizaciones', '/dashboard/proveedor/mensajes'].includes(item.href) &&
+      (supplierNavBadge(item.href, counters) ?? 0) > 0,
+  );
+  const unreadMessages = counters?.unreadMessagesCount ?? 0;
 
   useEffect(() => {
     if (!open) {
@@ -203,8 +204,13 @@ export default function SupplierBottomNav() {
             const active = isActive('/dashboard/proveedor/mensajes');
             return (
               <Link href="/dashboard/proveedor/mensajes" className="flex flex-1 flex-col items-center gap-1 py-1">
-                <span className={active ? 'text-indigo-600' : 'text-slate-400'}>
+                <span className={`relative ${active ? 'text-indigo-600' : 'text-slate-400'}`}>
                   <Icon name="mail" className="h-6 w-6" />
+                  {unreadMessages > 0 ? (
+                    <span className="absolute -right-2 -top-1 min-w-[18px] rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-[18px] text-white">
+                      {unreadMessages > 99 ? '99+' : unreadMessages}
+                    </span>
+                  ) : null}
                 </span>
                 <span className={`text-[10px] font-semibold ${active ? 'text-indigo-600' : 'text-slate-500'}`}>
                   Mensajes
@@ -228,8 +234,11 @@ export default function SupplierBottomNav() {
           })}
 
           <button type="button" data-tour="nav-more" onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-1 py-1">
-            <span className="text-slate-400">
+            <span className="relative text-slate-400">
               <Icon name="menu" className="h-6 w-6" />
+              {pendingInDrawer ? (
+                <span aria-label="Hay novedades en el menú" className="absolute -right-1 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+              ) : null}
             </span>
             <span className="text-[10px] font-semibold text-slate-500">Más</span>
           </button>
@@ -308,31 +317,61 @@ export default function SupplierBottomNav() {
             </div>
 
             <div className="p-2">
-              {DRAWER_ITEMS.filter((item) => !item.managerOnly || isManager).map((item) => {
+              {drawerItems.map((item, index) => {
                 const active = isActive(item.href);
+                const badge = supplierNavBadge(item.href, counters) ?? 0;
+                const startsSection = item.section && item.section !== drawerItems[index - 1]?.section;
                 return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setOpen(false)}
-                    className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
-                      active ? 'bg-indigo-100' : 'active:bg-slate-50'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <span className={active ? 'text-indigo-600' : 'text-slate-500'}>
-                        <Icon name={item.icon} className="h-5 w-5" />
+                  <div key={item.href}>
+                    {startsSection ? (
+                      <p className="px-4 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{item.section}</p>
+                    ) : null}
+                    <Link
+                      href={item.href}
+                      onClick={() => setOpen(false)}
+                      className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
+                        active ? 'bg-indigo-100' : 'active:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <span className={active ? 'text-indigo-600' : 'text-slate-500'}>
+                          <Icon name={item.icon} className="h-5 w-5" />
+                        </span>
+                        <span className={`text-[15px] font-semibold ${active ? 'text-indigo-600' : 'text-slate-800'}`}>
+                          {item.label}
+                        </span>
                       </span>
-                      <span className={`text-[15px] font-semibold ${active ? 'text-indigo-600' : 'text-slate-800'}`}>
-                        {item.label}
+                      <span className="flex items-center gap-2">
+                        {badge > 0 ? (
+                          <span className="min-w-[22px] rounded-full bg-rose-500 px-1.5 text-center text-[11px] font-bold leading-[22px] text-white">
+                            {badge > 99 ? '99+' : badge}
+                          </span>
+                        ) : null}
+                        <span className="text-slate-300">
+                          <Icon name="chev-right" className="h-4 w-4" />
+                        </span>
                       </span>
-                    </span>
-                    <span className="text-slate-300">
-                      <Icon name="chev-right" className="h-4 w-4" />
-                    </span>
-                  </Link>
+                    </Link>
+                  </div>
                 );
               })}
+
+              {/* Planes de posicionamiento, igual que en escritorio: después de la última opción. */}
+              <Link
+                className="mx-2 mt-3 block overflow-hidden rounded-2xl border border-amber-300 bg-[linear-gradient(135deg,#fef3c7_0%,#fffbeb_60%,#ffffff_100%)] p-4"
+                href={POSITIONING_HREF}
+                onClick={() => setOpen(false)}
+              >
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-amber-950">
+                  <Icon name="star" className="h-3 w-3" />
+                  Destacado
+                </span>
+                <p className="mt-2 text-[14px] font-semibold leading-snug text-slate-900">¿Querés aparecer entre las primeras opciones?</p>
+                <p className="mt-1 text-[12px] leading-snug text-slate-600">Sumá más clientes: tu empresa arriba en ATARIA y en el directorio.</p>
+                <span className="mt-3 inline-flex h-9 w-full items-center justify-center rounded-xl bg-amber-400 text-[13px] font-bold text-amber-950">
+                  Ver planes
+                </span>
+              </Link>
 
               <button
                 type="button"

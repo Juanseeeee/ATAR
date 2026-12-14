@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
 import ConversationPanel from '@/components/chat/conversation-panel';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
+import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
 import { LoadingState } from '@/components/ui/spinner';
 import { atarApi, type QuoteRecord, type QuoteStatus } from '@/lib/atar-api';
 import { FALLBACK_REQUEST_CATEGORIES } from '@/lib/request-catalog-fallback';
@@ -222,6 +224,7 @@ export default function BuyerQuoteDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [awarding, setAwarding] = useState(false);
+  const [issueOpen, setIssueOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -286,7 +289,8 @@ export default function BuyerQuoteDetailPage() {
       await atarApi.awardQuote(request.id, { quoteId: quote.id }, session.accessToken);
       const detail = await atarApi.getQuoteDetail(quote.id, session.accessToken);
       setQuote(detail);
-      setMessage(`Le asignaste la compra a ${supplierName}. Ya recibió la notificación.`);
+      // Seguido de la asignación: emitir la orden de compra para poder seguir.
+      setIssueOpen(true);
     } catch (awardError) {
       setError(awardError instanceof Error ? awardError.message : 'No se pudo asignar la compra.');
     } finally {
@@ -360,6 +364,10 @@ export default function BuyerQuoteDetailPage() {
                 <p className="mt-1 text-[13px] text-slate-600">
                   {request ? formatRequestCode(request.id) : '—'} · Creada el {formatDateTime(request?.createdAt)}
                 </p>
+              </div>
+              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                <DocumentPdfButton id={quote.id} kind="quote" />
+                {quote.status === 'AWARDED' && request ? <DocumentPdfButton id={request.id} kind="order" /> : null}
               </div>
             </section>
 
@@ -681,6 +689,23 @@ export default function BuyerQuoteDetailPage() {
           </>
         )}
       </div>
+      {request ? (
+        <IssueOrderDialog
+          justAwarded
+          onClose={() => {
+            setIssueOpen(false);
+            setMessage('Te queda pendiente emitir la orden de compra: sin ella el proveedor no puede empezar.');
+          }}
+          onIssued={() => {
+            setIssueOpen(false);
+            setMessage('Orden de compra emitida y enviada al proveedor. Te avisamos cuando la confirme.');
+          }}
+          open={issueOpen}
+          requestId={request.id}
+          supplierName={quote?.supplierCompany?.name}
+          token={session?.accessToken}
+        />
+      ) : null}
     </div>
   );
 }

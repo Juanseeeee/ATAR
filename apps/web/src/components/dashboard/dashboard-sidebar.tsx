@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useWorkspace } from '@/components/auth/workspace-provider';
 import { type SupplierWorkspaceCounters } from '@/lib/dashboard-hooks';
+import { SUPPLIER_NAV_ITEMS, supplierNavBadge } from '@/lib/supplier-nav';
 import {
   clearSession,
   getPrimaryCompanyName,
@@ -63,30 +64,8 @@ const buyerItems: ReadonlyArray<SidebarItem> = [
   { label: 'Configuración', href: '/dashboard/comprador/configuracion', icon: 'gear' },
 ];
 
-/**
- * El menu del proveedor esta agrupado por para que sirve cada cosa. El
- * producto ahora es "un vendedor + sus clientes": Pedidos,
- * Equipo, Estadisticas y Mis empresas quedan fuera del menu (las rutas
- * siguen existiendo). Lo marcado como `managerOnly` es administracion de la
- * empresa y un vendedor no lo ve.
- */
-const supplierItems: ReadonlyArray<SidebarItem> = [
-  { label: 'Inicio', href: '/dashboard/proveedor', icon: 'home' },
-
-  { section: 'Mi trabajo', label: 'Solicitudes', href: '/dashboard/proveedor/solicitudes', icon: 'file' },
-  { section: 'Mi trabajo', label: 'Cotizaciones', href: '/dashboard/proveedor/cotizaciones', icon: 'tag' },
-  { section: 'Mi trabajo', label: 'Clientes', href: '/dashboard/proveedor/clientes', icon: 'users' },
-  { section: 'Mi trabajo', label: 'Mensajes', href: '/dashboard/proveedor/mensajes', icon: 'mail' },
-  { section: 'Mi trabajo', label: 'Comisiones', href: '/dashboard/proveedor/comisiones', icon: 'chart' },
-
-  { section: 'Empresa', label: 'Vendedores', href: '/dashboard/proveedor/vendedores', icon: 'users', managerOnly: true },
-  { section: 'Empresa', label: 'Facturación', href: '/dashboard/proveedor/facturacion', icon: 'wallet', managerOnly: true },
-  { section: 'Empresa', label: 'Precios y zona', href: '/dashboard/proveedor/precios', icon: 'pin' },
-  { section: 'Empresa', label: 'Calificaciones', href: '/dashboard/proveedor/resenas', icon: 'star' },
-  { section: 'Empresa', label: 'Configuración', href: '/dashboard/proveedor/configuracion', icon: 'gear', managerOnly: true },
-
-  { section: 'Mi cuenta', label: 'Notificaciones', href: '/dashboard/proveedor/notificaciones', icon: 'bell' },
-];
+/** El menú del proveedor es el mismo en escritorio y celular (ver lib/supplier-nav). */
+const supplierItems: ReadonlyArray<SidebarItem> = SUPPLIER_NAV_ITEMS;
 
 function SidebarIcon({ name }: { name: SidebarIconName }) {
   if (name === 'home') {
@@ -377,36 +356,9 @@ export default function DashboardSidebar({
               (session ? isSellerAccount(session.user) : false),
           )
           .map((item) => {
-          if (!supplierCounters) {
-            return item;
-          }
-
-          if (item.href === '/dashboard/proveedor/solicitudes') {
-            return { ...item, badge: supplierCounters.openRequestsCount };
-          }
-
-          if (item.href === '/dashboard/proveedor/cotizaciones') {
-            return { ...item, badge: supplierCounters.myQuotesCount };
-          }
-
-          if (item.href === '/dashboard/proveedor/pedidos') {
-            return { ...item, badge: supplierCounters.activeOrdersCount };
-          }
-
-          if (item.href === '/dashboard/proveedor/mensajes') {
-            return { ...item, badge: supplierCounters.unreadMessagesCount };
-          }
-
-          if (item.href === '/dashboard/proveedor/facturacion') {
-            return { ...item, badge: supplierCounters.billingPendingCount };
-          }
-
-          if (item.href === '/dashboard/proveedor/notificaciones') {
-            return { ...item, badge: supplierCounters.unreadNotificationsCount };
-          }
-
-          return item;
-        });
+            const badge = item.href ? supplierNavBadge(item.href, supplierCounters) : undefined;
+            return badge === undefined ? item : { ...item, badge };
+          });
 
   // Los administradores de ATAR (rol ADMIN) tienen su propio panel de
   // facturación. Se agrega al final para que puedan entrar desde cualquier

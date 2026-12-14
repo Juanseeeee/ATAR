@@ -7,6 +7,7 @@ import {
 import { CompanyType } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user.interface';
 import {
+  assertManager,
   resolveBuyerWorkspace,
   resolveSupplierWorkspace,
   resolveWorkspace,
@@ -17,10 +18,24 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   RateSupplierDto,
   ReferencePriceDto,
+  UpdateCompanyDocumentDataDto,
   UpdateCompanyLocationDto,
 } from './dto/supplier-data.dto';
 
 const MAX_REFERENCE_PRICES = 200;
+
+/** Lo que sale en el encabezado de los documentos PDF. */
+const DOCUMENT_DATA_SELECT = {
+  id: true,
+  name: true,
+  legalName: true,
+  taxId: true,
+  taxCondition: true,
+  address: true,
+  city: true,
+  province: true,
+  logoUrl: true,
+} as const;
 
 const LOCATION_SELECT = {
   id: true,
@@ -78,6 +93,49 @@ export class SupplierDataService {
         longitude: locality.longitude,
       },
       select: LOCATION_SELECT,
+    });
+  }
+
+  // ------------------------------------------- Datos para los documentos PDF
+
+  async getDocumentData(
+    user: AuthUser,
+    side: WorkspaceSide,
+    activeCompanyId?: string,
+  ) {
+    const { companyId } = resolveWorkspace(user, side, activeCompanyId);
+    const company = await this.prisma.company.findUnique({
+      where: { id: companyId },
+      select: DOCUMENT_DATA_SELECT,
+    });
+    if (!company) throw new NotFoundException('No encontramos tu empresa.');
+    return company;
+  }
+
+  /** Del lado proveedor solo el gerente; un vendedor no cambia la razon social. */
+  async updateDocumentData(
+    user: AuthUser,
+    side: WorkspaceSide,
+    dto: UpdateCompanyDocumentDataDto,
+    activeCompanyId?: string,
+  ) {
+    const workspace = resolveWorkspace(user, side, activeCompanyId);
+    if (side === 'supplier') assertManager(workspace);
+    const text = (value: string) => (value.trim() ? value.trim() : null);
+    const data: Record<string, string | null> = {};
+    for (const key of [
+      'legalName',
+      'taxId',
+      'taxCondition',
+      'address',
+    ] as const) {
+      const value = dto[key];
+      if (value !== undefined) data[key] = text(value);
+    }
+    return this.prisma.company.update({
+      where: { id: workspace.companyId },
+      data,
+      select: DOCUMENT_DATA_SELECT,
     });
   }
 

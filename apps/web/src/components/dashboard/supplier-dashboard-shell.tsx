@@ -2,7 +2,10 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { type ReactNode } from 'react';
+import { OrderAlertsStrip } from '@/components/orders/order-step';
+import { supplierOrderStep, type OrderStep } from '@/lib/order-flow';
 import { useSupplierWorkspaceCounters } from '@/lib/dashboard-hooks';
 import { type WebSession } from '@/lib/session';
 import { RegionButton } from '@/components/region/region-provider';
@@ -69,6 +72,13 @@ export default function SupplierDashboardShell({
   const counters = useSupplierWorkspaceCounters({
     accessToken: session?.accessToken,
   });
+  const pathname = usePathname() ?? '';
+  // Lo pendiente de cada venta ganada (falta la OC, confirmarla, despachar...).
+  // En el detalle de esa misma venta no se repite: ahí está el paso completo.
+  const orderAlerts = counters.orderSteps
+    .filter((facts) => !pathname.includes(facts.requestId) && !pathname.includes(facts.quoteId))
+    .map((facts) => ({ key: facts.requestId, step: supplierOrderStep(facts) }))
+    .filter((item): item is { key: string; step: OrderStep } => Boolean(item.step));
 
   return (
     <main className="h-screen overflow-hidden bg-seller-canvas text-slate-950">
@@ -166,13 +176,14 @@ export default function SupplierDashboardShell({
             </div>
           ) : (
             <div className="h-[100dvh] overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 lg:h-[calc(100dvh-73px)] lg:px-6 lg:pb-6 lg:pt-4">
+              <OrderAlertsStrip className="mb-4" steps={orderAlerts} />
               {children}
             </div>
           )}
         </section>
       </div>
 
-      <SupplierBottomNav />
+      <SupplierBottomNav counters={counters} />
     </main>
   );
 }

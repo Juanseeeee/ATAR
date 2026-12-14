@@ -28,6 +28,7 @@ type ProfileForm = {
   legalName: string;
   taxId: string;
   taxCondition: string;
+  address: string;
   genericCode: string;
   supplierRole: string;
   foundedYear: string;
@@ -339,6 +340,7 @@ const EMPTY_FORM: ProfileForm = {
   legalName: '',
   taxId: '',
   taxCondition: '',
+  address: '',
   genericCode: '',
   supplierRole: '',
   foundedYear: '',
@@ -361,6 +363,7 @@ function toForm(record: SupplierProfileRecord): ProfileForm {
     legalName: record.legalName ?? '',
     taxId: record.taxId ?? '',
     taxCondition: record.taxCondition ?? '',
+    address: record.address ?? '',
     genericCode: profile?.genericCode ?? '',
     supplierRole: profile?.supplierRole ?? '',
     foundedYear: profile?.foundedYear?.toString() ?? '',
@@ -516,6 +519,7 @@ export default function SupplierSettings({ session }: { session: WebSession | nu
           legalName: form.legalName.trim(),
           taxId: form.taxId.trim(),
           taxCondition: form.taxCondition.trim(),
+          address: form.address.trim(),
           genericCode: form.genericCode.trim(),
           supplierRole: (form.supplierRole || undefined) as SupplierRole | undefined,
           foundedYear: num(form.foundedYear),
@@ -742,6 +746,19 @@ export default function SupplierSettings({ session }: { session: WebSession | nu
                       <Label>Año de fundación</Label>
                       <input className={inputClass} inputMode="numeric" onChange={(event) => setField('foundedYear', event.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="1998" value={form.foundedYear} />
                     </label>
+                  </div>
+                  {/* Contacto impreso en las cotizaciones y órdenes de compra en PDF. */}
+                  <div className="mt-5 rounded-[12px] border border-slate-200 bg-slate-50/70 p-4">
+                    <p className="text-[14px] font-bold text-slate-900">Datos para tus documentos (PDF)</p>
+                    <p className="mt-0.5 text-[12.5px] text-slate-500">
+                      Sale en el encabezado de tus cotizaciones junto con la razón social, el CUIT y el logo. Teléfono y mail no se imprimen: el contacto con los clientes va por ATAR.
+                    </p>
+                    <div className="mt-3 grid gap-4 md:grid-cols-2">
+                      <label className="md:col-span-2">
+                        <Label optional>Dirección fiscal</Label>
+                        <input className={inputClass} onChange={(event) => setField('address', event.target.value)} placeholder="Av. Colón 1234" value={form.address} />
+                      </label>
+                    </div>
                   </div>
                   <div className="mt-4">
                     <Label>Rol comercial</Label>

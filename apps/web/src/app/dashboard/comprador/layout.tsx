@@ -8,14 +8,20 @@ import BuyerBottomNav from '@/components/dashboard/buyer-bottom-nav';
 import BuyerMarketplaceHeader from '@/components/dashboard/buyer-marketplace-header';
 import BuyerNewRequestCta from '@/components/dashboard/buyer-new-request-cta';
 import BuyerSidebar from '@/components/dashboard/buyer-sidebar';
+import { OrderAlertsStrip } from '@/components/orders/order-step';
 import TourProvider from '@/components/tour/tour-provider';
-import { useBuyerNotificationCount, useBuyerUnreadMessages } from '@/lib/dashboard-hooks';
+import { useBuyerNotificationCount, useBuyerOrderAlerts, useBuyerUnreadMessages } from '@/lib/dashboard-hooks';
 
 export default function BuyerDashboardLayout({ children }: { children: React.ReactNode }) {
   const { session } = useAuth();
   const notificationCount = useBuyerNotificationCount(session?.accessToken);
   const pathname = usePathname();
   const messageCount = useBuyerUnreadMessages(session?.accessToken, pathname);
+  // Compras con algo pendiente. En el detalle de esa misma compra no se
+  // repite: ahí está el paso completo con su botón.
+  const orderAlerts = useBuyerOrderAlerts(session?.accessToken, pathname).filter(
+    (alert) => !pathname?.includes(alert.key) && !(alert.quoteId && pathname?.includes(alert.quoteId)),
+  );
   const isBuyerHome = pathname === '/dashboard/comprador';
   const isBuyerPanel = pathname?.startsWith('/dashboard/comprador/panel');
   const isBuyerMessages = pathname === '/dashboard/comprador/mensajes';
@@ -44,9 +50,14 @@ export default function BuyerDashboardLayout({ children }: { children: React.Rea
           isBuyerWizard ? 'bg-[linear-gradient(180deg,#f7f9ff_0%,#eef2fe_100%)]' : 'bg-[#e9edf5]'
         } ${isBuyerMessages ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'}`}
       >
-        <BuyerSidebar messageCount={messageCount} notificationCount={notificationCount} />
+        <BuyerSidebar messageCount={messageCount} notificationCount={notificationCount} requestsBadge={orderAlerts.length} />
         <div className={`flex min-w-0 flex-1 flex-col ${isBuyerMessages ? 'h-[100dvh] overflow-hidden' : ''}`}>
           <BuyerMarketplaceHeader messageCount={messageCount} notificationCount={notificationCount} session={session} />
+          {!isBuyerMessages && !isBuyerWizard && orderAlerts.length > 0 ? (
+            <div className="w-full px-3 pt-3 lg:px-4 xl:px-6">
+              <OrderAlertsStrip steps={orderAlerts} />
+            </div>
+          ) : null}
           {isFullBleed ? (
             <div className={showBottomNav ? 'pb-[76px] lg:pb-0' : undefined}>{children}</div>
           ) : isBuyerMessages ? (

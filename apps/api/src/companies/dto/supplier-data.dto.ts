@@ -11,6 +11,32 @@ import {
   MinLength,
 } from 'class-validator';
 
+/**
+ * Datos fiscales y de contacto que salen en los PDF (solicitud de pedido,
+ * cotizacion, orden de compra). Todo opcional; string vacio borra el dato.
+ */
+export class UpdateCompanyDocumentDataDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  legalName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  taxId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  taxCondition?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  address?: string;
+}
+
 export class UpdateCompanyLocationDto {
   /** Id de la localidad (Georef), de GET /locations/search. */
   @IsString()

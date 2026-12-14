@@ -4,9 +4,12 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import SupplierDashboardShell from '@/components/dashboard/supplier-dashboard-shell';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
 import { atarApi, type OrderFulfillmentStatus } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
-import { useSupplierDashboardData } from '@/lib/dashboard-hooks';
+import { OrderStepCard } from '@/components/orders/order-step';
+import { SUPPLIER_COUNTERS_REFRESH_EVENT, useSupplierDashboardData } from '@/lib/dashboard-hooks';
+import { supplierOrderStep } from '@/lib/order-flow';
 
 function formatCurrency(value: number | null | undefined) {
   if (typeof value !== 'number') {
@@ -33,16 +36,16 @@ const TIMELINE_STEPS: { label: string; reached: OrderFulfillmentStatus }[] = [
 
 function getNextFulfillmentAction(status: OrderFulfillmentStatus) {
   if (status === 'ISSUED') {
-    return { action: 'CONFIRM_ORDER' as const, label: 'Confirmar pedido' };
+    return { action: 'CONFIRM_ORDER' as const, label: 'Confirmar orden de compra' };
   }
   if (status === 'CONFIRMED') {
-    return { action: 'START_PRODUCTION' as const, label: 'Iniciar producción' };
+    return { action: 'START_PRODUCTION' as const, label: 'Iniciar preparación' };
   }
   if (status === 'IN_PRODUCTION') {
-    return { action: 'MARK_DISPATCHED' as const, label: 'Marcar en tránsito' };
+    return { action: 'MARK_DISPATCHED' as const, label: 'Marcar como despachado' };
   }
   if (status === 'DISPATCHED') {
-    return { action: 'MARK_DELIVERED' as const, label: 'Marcar entregado' };
+    return { action: 'MARK_DELIVERED' as const, label: 'Marcar como entregado' };
   }
   return null;
 }
@@ -68,8 +71,12 @@ export default function SupplierOrderDetailPage() {
   const [updating, setUpdating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  // La venta ganada de esta solicitud (con o sin orden de compra todavía).
   const quote = useMemo(
-    () => myQuotes.find((item) => item.requestId === requestId && item.request?.order) ?? null,
+    () =>
+      myQuotes.find((item) => item.requestId === requestId && item.status === 'AWARDED') ??
+      myQuotes.find((item) => item.requestId === requestId && item.request?.order) ??
+      null,
     [myQuotes, requestId],
   );
 
@@ -81,6 +88,17 @@ export default function SupplierOrderDetailPage() {
 
   const currentIndex = order ? STATUS_ORDER.indexOf(order.fulfillmentStatus) : -1;
   const nextAction = order ? getNextFulfillmentAction(order.fulfillmentStatus) : null;
+  const step =
+    quote && request
+      ? supplierOrderStep({
+          requestId,
+          quoteId: quote.id,
+          title: request.productName ?? request.title,
+          buyerName,
+          requestStatus: request.status,
+          fulfillmentStatus: order?.fulfillmentStatus ?? null,
+        })
+      : null;
 
   async function handleAdvance() {
     if (!session?.accessToken || !order || !nextAction) {
@@ -92,7 +110,16 @@ export default function SupplierOrderDetailPage() {
       setMessage(null);
       await atarApi.updateFulfillment(requestId, { action: nextAction.action }, session.accessToken);
       await refresh();
-      setMessage('Pedido actualizado correctamente.');
+      // El menú y las alertas de arriba se actualizan al toque.
+      window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+      setMessage(
+        {
+          CONFIRM_ORDER: 'Confirmaste la orden de compra. Le avisamos al comprador.',
+          START_PRODUCTION: 'Listo: el comprador ya sabe que lo estás preparando.',
+          MARK_DISPATCHED: 'Marcaste el pedido como despachado. Le avisamos al comprador.',
+          MARK_DELIVERED: 'Marcaste el pedido como entregado. Falta que el comprador confirme la recepción.',
+        }[nextAction.action],
+      );
     } catch (updateError) {
       setError(updateError instanceof Error ? updateError.message : 'No se pudo actualizar el pedido.');
     } finally {
@@ -151,6 +178,9 @@ export default function SupplierOrderDetailPage() {
           <div className="mt-4 rounded-2xl border border-slate-300 bg-white px-4 py-10">
             <LoadingState label="Cargando pedido..." />
           </div>
+        ) : !order && step ? (
+          // Ganó pero el comprador todavía no emitió la orden de compra.
+          <OrderStepCard className="mt-4" step={step} />
         ) : !order || !request ? (
           <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500">
             No se encontró el pedido.
@@ -158,6 +188,7 @@ export default function SupplierOrderDetailPage() {
         ) : (
           <>
             <p className="mt-2 text-sm text-slate-500">{buyerName}</p>
+            {step ? <OrderStepCard className="mt-3" step={{ ...step, cta: undefined }} /> : null}
 
             {/* Timeline */}
             <div data-tour="order-timeline" className="mt-4 rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
@@ -213,11 +244,12 @@ export default function SupplierOrderDetailPage() {
             {/* Documentos */}
             <div data-tour="order-docs" className="mt-4 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">
               <p className="text-sm font-bold text-slate-950">Documentos</p>
-              {order.notes ? (
-                <p className="mt-2 text-sm text-slate-600">{order.notes}</p>
-              ) : (
-                <p className="mt-2 text-sm text-slate-500">No hay documentos adjuntos para este pedido.</p>
-              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <DocumentPdfButton kind="order" id={requestId} />
+                {quote ? <DocumentPdfButton kind="quote" id={quote.id} /> : null}
+                <DocumentPdfButton kind="request" id={requestId} />
+              </div>
+              {order.notes ? <p className="mt-3 text-sm text-slate-600">{order.notes}</p> : null}
             </div>
 
             {/* Ver conversación */}
