@@ -783,7 +783,7 @@ export type AdvisorRankRecord = {
 };
 
 export type AdvisorTurnRecord = {
-  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'contact_supplier' | 'set_location' | 'other';
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'contact_supplier' | 'set_location' | 'other';
   reply: string;
   lines: AdvisorLineView[];
   /** Todos los renglones tienen los datos que el vendedor necesita. */
@@ -793,6 +793,8 @@ export type AdvisorTurnRecord = {
   ranking: AdvisorRanking | null;
   options: AdvisorOptionsRecord | null;
   suppliers: AdvisorSupplierRecord[] | null;
+  /** "Mandáselo a los seis y a X": proveedores que quedan marcados para enviar con un toque. */
+  preselected?: string[] | null;
   needsLocation: boolean;
   noSuppliers: boolean;
   /** Ficha completa: ofrecer "Enviar a mi vendedor" y "Pedir cotizaciones". */

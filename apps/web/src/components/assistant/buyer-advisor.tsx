@@ -44,7 +44,7 @@ import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage }
 const STORAGE_KEY = 'atar:buyer:advisor';
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
 /** A cuántos proveedores se puede pedir cotización de una vez. */
-const MAX_QUOTE_SUPPLIERS = 6;
+const MAX_QUOTE_SUPPLIERS = 10;
 
 const RANKING_TEXT: Record<AdvisorRanking, { title: string; ask: string }> = {
   nearest: { title: 'Los más cercanos', ask: 'Mostrame los más cercanos' },
@@ -56,7 +56,7 @@ type Entry =
   | { id: string; kind: 'text'; role: 'user' | 'assistant'; text: string; imageUrl?: string; fileName?: string }
   | { id: string; kind: 'order'; lines: AdvisorLineView[] }
   | { id: string; kind: 'options'; lines: AdvisorLineView[]; options: AdvisorOptionsRecord }
-  | { id: string; kind: 'suppliers'; ranking: AdvisorRanking; suppliers: AdvisorSupplierRecord[]; message: string; sentRequestId?: string }
+  | { id: string; kind: 'suppliers'; ranking: AdvisorRanking | null; suppliers: AdvisorSupplierRecord[]; preselected?: string[]; message: string; sentRequestId?: string }
   | { id: string; kind: 'sellers'; choices: AdvisorBuyerSellerRecord[]; sentRequestId?: string }
   | { id: string; kind: 'dispatched'; result: AdvisorDispatchRecord }
   | { id: string; kind: 'location' }
@@ -372,6 +372,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     ranking?: AdvisorRanking | null;
     options?: AdvisorOptionsRecord | null;
     suppliers?: AdvisorSupplierRecord[] | null;
+    preselected?: string[] | null;
     needsLocation?: boolean;
     noSuppliers?: boolean;
     message?: string;
@@ -392,8 +393,15 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       next.push({ id: newId(), kind: 'no-suppliers', lines });
     } else if (result.needsLocation) {
       next.push({ id: newId(), kind: 'location' });
-    } else if (result.suppliers && result.suppliers.length > 0 && result.ranking) {
-      next.push({ id: newId(), kind: 'suppliers', ranking: result.ranking, suppliers: result.suppliers, message: result.message ?? genericMessage(lines) });
+    } else if (result.suppliers && result.suppliers.length > 0) {
+      next.push({
+        id: newId(),
+        kind: 'suppliers',
+        ranking: result.ranking ?? null,
+        suppliers: result.suppliers,
+        ...(result.preselected?.length ? { preselected: result.preselected } : {}),
+        message: result.message ?? genericMessage(lines),
+      });
     } else if (result.options && hasLines && !result.ranking) {
       next.push({ id: newId(), kind: 'options', lines, options: result.options });
     } else if (result.options && hasLines && result.ranking && result.suppliers?.length === 0) {
@@ -1089,6 +1097,7 @@ function EntryView({
           onContact={(supplier) => onContact(supplier, entry.message)}
           onLoadSellers={onLoadSellers}
           onRequestQuotes={onRequestQuotes}
+          preselected={entry.preselected}
           ranking={entry.ranking}
           sent={Boolean(entry.sentRequestId)}
           suppliers={entry.suppliers}
@@ -1535,6 +1544,7 @@ function messagesHref(result: AdvisorDispatchRecord) {
 }
 
 function SuppliersCard({
+  preselected,
   ranking,
   suppliers,
   busy,
@@ -1543,7 +1553,8 @@ function SuppliersCard({
   onRequestQuotes,
   onLoadSellers,
 }: {
-  ranking: AdvisorRanking;
+  preselected?: string[];
+  ranking: AdvisorRanking | null;
   suppliers: AdvisorSupplierRecord[];
   busy: boolean;
   sent: boolean;
@@ -1555,8 +1566,12 @@ function SuppliersCard({
   const [sellerOptions, setSellerOptions] = useState<AdvisorSupplierSellersRecord[] | null>(null);
   const [pickedSellers, setPickedSellers] = useState<Record<string, string>>({});
   const [loadingSellers, setLoadingSellers] = useState(false);
-  // Los 3 primeros vienen marcados: es lo que suele pedir un comprador para comparar.
-  const [selected, setSelected] = useState<string[]>(() => suppliers.slice(0, 3).map((supplier) => supplier.id));
+  // Los que pidió por voz o texto ("a los seis y a X") vienen marcados; si no,
+  // los 3 primeros, que es lo que suele pedir un comprador para comparar.
+  const [selected, setSelected] = useState<string[]>(() =>
+    preselected?.length ? preselected.slice(0, MAX_QUOTE_SUPPLIERS) : suppliers.slice(0, 3).map((supplier) => supplier.id),
+  );
+  const ready = Boolean(preselected?.length);
   const chosen = suppliers.filter((supplier) => selected.includes(supplier.id));
   const toggle = (id: string) => {
     setSellerOptions(null);
@@ -1736,7 +1751,7 @@ function SuppliersCard({
             type="button"
           >
             <Icon className="h-4 w-4" name="send" />
-            {sellerOptions ? 'Enviar' : 'Pedir cotización'}
+            {sellerOptions || ready ? 'Enviar' : 'Pedir cotización'}
             {chosen.length > 1 ? ` a ${chosen.length}` : ''}
           </button>
         </div>

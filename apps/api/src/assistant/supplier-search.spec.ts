@@ -345,6 +345,8 @@ describe('AdvisorService', () => {
       lines: [BOLSA_LINE],
       ranking: null,
       supplier_name: null,
+      all_suppliers: false,
+      supplier_names: [],
       location: null,
       attachment_unreadable: false,
       ...partial,
@@ -575,8 +577,71 @@ describe('AdvisorService', () => {
       'mdp',
       'por-producto',
       'ros',
+      // Sin ubicacion cargada: igual se muestra, al final.
+      'sin-datos',
     ]);
     expect(shown.reply).toContain('más cercanos a Balcarce, Buenos Aires');
+    expect(shown.reply).toContain('el resto no cargó su ubicación');
+  });
+
+  it('"mostrame todos" sin orden muestra todos los que venden lo pedido', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'show_ranking', ranking: null }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.suppliers?.map((s) => s.id).sort()).toEqual([
+      'mdp',
+      'por-producto',
+      'ros',
+      'sin-datos',
+    ]);
+    expect(result.reply).toContain('Estos son los 4 proveedores');
+  });
+
+  it('"a todos y ademas a Proveedor Telas": los deja marcados en un solo paso', async () => {
+    const { service } = build(
+      aiTurn({
+        intent: 'send_quotes',
+        all_suppliers: true,
+        supplier_names: ['proveedor telas', 'Empresa Inexistente'],
+      }),
+    );
+    const result = await service.turn(buyer, {
+      messages,
+      state: { lastRanking: 'top_rated' },
+    });
+    const ids = result.suppliers?.map((s) => s.id) ?? [];
+    expect(ids.slice(0, 2)).toEqual(['mdp', 'ros']);
+    expect([...ids].sort()).toEqual([
+      'mdp',
+      'por-producto',
+      'ros',
+      'sin-datos',
+      'telas',
+    ]);
+    expect(ids[ids.length - 1]).toBe('telas');
+    expect(result.preselected).toEqual(ids);
+    expect(result.reply).toContain(
+      'los 5: los 4 que encontré y Proveedor telas',
+    );
+    expect(result.reply).toContain('No encontré a "Empresa Inexistente"');
+  });
+
+  it('"mandaselo al segundo" marca solo esa empresa de la lista mostrada', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'send_quotes', supplier_names: ['Proveedor ros'] }),
+    );
+    const result = await service.turn(buyer, {
+      messages,
+      state: {
+        shownSuppliers: [
+          { id: 'mdp', name: 'Proveedor mdp' },
+          { id: 'ros', name: 'Proveedor ros' },
+        ],
+      },
+    });
+    expect(result.preselected).toEqual(['ros']);
+    expect(result.reply).toContain('Te dejé marcado a Proveedor ros');
   });
 
   it('prepara el mensaje para el vendedor de la empresa elegida de la lista', async () => {

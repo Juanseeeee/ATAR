@@ -18,6 +18,9 @@ import {
 
 export const RESULTS_PER_RANKING = 5;
 
+/** Cuantos proveedores se muestran en la lista del asesor (y el tope para pedir cotizacion). */
+export const MAX_LISTED_SUPPLIERS = 10;
+
 export type SearchNeed = {
   product: string;
   category: string;
@@ -375,7 +378,7 @@ export function bestOrderPrice(
   return null;
 }
 
-function toRanked(
+export function toRanked(
   candidate: SupplierCandidate,
   input: SearchInput,
   origin: Point | null,
@@ -505,6 +508,32 @@ export function rankSuppliers(
         tierTieBreak(rankedTier(a), rankedTier(b)),
     );
   return applyPositioning(sorted, rankedTier).slice(0, limit);
+}
+
+/**
+ * La lista que ve el comprador: primero los que tienen el dato para ordenar
+ * (en ese orden) y despues el resto de los que venden lo pedido, para que
+ * "mostrame los 6" muestre los 6 aunque alguno no haya cargado ubicacion,
+ * precio o calificaciones. Sin orden elegido, por relevancia.
+ */
+export function listSuppliers(
+  need: SearchInput,
+  candidates: SupplierCandidate[],
+  ranking: Ranking | null,
+  origin: Point | null,
+  limit = MAX_LISTED_SUPPLIERS,
+): RankedSupplier[] {
+  const first = ranking
+    ? rankSuppliers(need, candidates, ranking, origin, limit)
+    : [];
+  const taken = new Set(first.map((supplier) => supplier.id));
+  const rest = applyPositioning(
+    relevantCandidates(need, candidates)
+      .filter((candidate) => !taken.has(candidate.id))
+      .map((candidate) => toRanked(candidate, need, origin)),
+    rankedTier,
+  );
+  return [...first, ...rest].slice(0, limit);
 }
 
 export type QuoteLine = {

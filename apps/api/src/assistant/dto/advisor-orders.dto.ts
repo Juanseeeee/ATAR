@@ -75,7 +75,7 @@ export class AdvisorSellerChoiceDto {
 export class AdvisorRequestQuotesDto extends AdvisorOrderBaseDto {
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(10)
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   supplierCompanyIds!: string[];
@@ -83,7 +83,7 @@ export class AdvisorRequestQuotesDto extends AdvisorOrderBaseDto {
   /** Vendedor elegido en las empresas que tienen más de uno. */
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(10)
   @ValidateNested({ each: true })
   @Type(() => AdvisorSellerChoiceDto)
   sellers?: AdvisorSellerChoiceDto[];
@@ -93,7 +93,7 @@ export class AdvisorRequestQuotesDto extends AdvisorOrderBaseDto {
 export class AdvisorSupplierSellersDto {
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(6)
+  @ArrayMaxSize(10)
   @IsString({ each: true })
   @MaxLength(64, { each: true })
   supplierCompanyIds!: string[];
