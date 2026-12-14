@@ -7,6 +7,9 @@ import type {
   SellerCommissionsResponse,
   SellerConversationItemRecord,
   SellerDailySummaryRecord,
+  SellerInterpretContext,
+  SellerInterpretRecord,
+  SellerQuoteDraftRecord,
   SellerQuoteItemRecord,
   SellerRequestItemRecord,
   SellerTaskRecord,
@@ -29,6 +32,8 @@ export type SellerData = {
   conversations: ConversationRecord[];
   /** Comisiones de vendedores (null si no se pudieron leer). */
   commissions?: SellerCommissionsResponse | null;
+  /** Solicitudes que cotizó desde ATARIA en esta sesión (todavía no recargadas). */
+  sentRequestIds?: string[];
 };
 
 const BASE = '/dashboard/proveedor';
@@ -45,7 +50,7 @@ function plural(count: number, one: string, many: string) {
 }
 
 function quoted(data: SellerData, requestId: string) {
-  return data.myQuotes.some((quote) => quote.requestId === requestId);
+  return data.myQuotes.some((quote) => quote.requestId === requestId) || (data.sentRequestIds ?? []).includes(requestId);
 }
 
 function requestItem(data: SellerData, request: RequestRecord): SellerRequestItemRecord {
@@ -311,9 +316,11 @@ export function mockSellerTurn(text: string, data: SellerData, firstName: string
     };
   }
 
-  if (has('cotiza', 'presupuest', 'precio')) {
+  const drafting = has('arma', 'hace', 'prepara', 'nueva cotizacion', 'cotiza la', 'cotizale');
+  const asksRequests = has('solicitud', 'sin cotizar', 'para cotizar', 'pedidos nuevos');
+  if (has('cotiza', 'presupuest', 'precio') && (drafting || !asksRequests)) {
     // "Armá una cotización para…": borrador con lo que pidió el cliente.
-    if (has('arma', 'hace', 'prepara', 'nueva cotizacion', 'cotiza la', 'cotizale')) {
+    if (drafting) {
       const target =
         newRequests(data).find((request) => normalize(`${request.title} ${request.buyerCompany?.name ?? ''}`).split(' ').some((word) => word.length > 3 && q.includes(word))) ??
         newRequests(data)[0];
@@ -330,12 +337,7 @@ export function mockSellerTurn(text: string, data: SellerData, firstName: string
               requestId: target.id,
               title: target.title,
               buyerCompanyName: target.buyerCompany?.name ?? 'Cliente',
-              lines: (target.items?.length ? target.items : [{ productName: target.productName ?? target.title, quantity: target.quantityRequested ?? null, unit: null }]).map((item) => ({
-                product: item.productName,
-                quantity: item.quantity ? `${item.quantity.toLocaleString('es-AR')} ${item.unit ?? 'u'}` : 'A definir',
-                unitPrice: null,
-                currency: 'ARS',
-              })),
+              lines: draftLines(target),
               leadTimeDays: null,
               notes: null,
             },
@@ -409,4 +411,207 @@ export function mockSellerTurn(text: string, data: SellerData, firstName: string
     cards: [],
     suggestions: HELP_SUGGESTIONS,
   };
+}
+
+function draftLines(request: RequestRecord): SellerQuoteDraftRecord['lines'] {
+  if (request.items?.length) {
+    return request.items.map((item) => ({
+      product: item.productName,
+      quantity: item.quantity ? `${item.quantity.toLocaleString('es-AR')} ${item.unit ?? 'u'}` : 'A definir',
+      unitPrice: null,
+      currency: 'ARS',
+      requestItemId: item.id,
+    }));
+  }
+  const quantity = request.quantityRequested;
+  return [{ product: request.productName ?? request.title, quantity: quantity ? quantity.toLocaleString('es-AR') : 'A definir', unitPrice: null, currency: 'ARS' }];
+}
+
+/** Las refs cortas que ve Claude (S1, C1, M1) y a qué id corresponde cada una. */
+export type SellerRefs = { requests: Record<string, string>; quotes: Record<string, string>; conversations: Record<string, string> };
+
+/** Primero las que falta cotizar (el mismo orden que la lista que ve el vendedor). */
+function requestsInOrder(data: SellerData) {
+  const pending = newRequests(data);
+  return [...pending, ...data.openRequests.filter((request) => !pending.includes(request))];
+}
+
+/** Los datos del vendedor para ATARIA: cortos, con refs en vez de ids. */
+export function buildSellerContext(data: SellerData): { context: SellerInterpretContext; refs: SellerRefs } {
+  const refs: SellerRefs = { requests: {}, quotes: {}, conversations: {} };
+  const requests = requestsInOrder(data)
+    .slice(0, 40)
+    .map((request, index) => {
+      const ref = `S${index + 1}`;
+      refs.requests[ref] = request.id;
+      return {
+        ref,
+        title: request.title.slice(0, 200),
+        buyer: (request.buyerCompany?.name ?? 'Cliente').slice(0, 200),
+        city: (request.deliveryCity ?? request.buyerCompany?.city ?? null)?.slice(0, 120) ?? null,
+        quoted: quoted(data, request.id),
+        lines: draftLines(request)
+          .slice(0, 30)
+          .map((line, n) => ({ n: n + 1, product: line.product.slice(0, 200), quantity: line.quantity.slice(0, 60) })),
+      };
+    });
+  const quotes = data.myQuotes.slice(0, 40).map((quote, index) => {
+    const ref = `C${index + 1}`;
+    refs.quotes[ref] = quote.id;
+    return {
+      ref,
+      title: (quote.request?.title ?? 'Cotización').slice(0, 200),
+      buyer: (quote.request?.buyerCompany?.name ?? 'Cliente').slice(0, 200),
+      status: quote.status.slice(0, 20),
+    };
+  });
+  const conversations = data.conversations.slice(0, 30).map((conversation, index) => {
+    const ref = `M${index + 1}`;
+    refs.conversations[ref] = conversation.id;
+    return {
+      ref,
+      buyer: conversation.buyerCompanyName.slice(0, 200),
+      context: conversation.contextTitle.slice(0, 200),
+      unread: conversation.unreadCount,
+      lastMessage: conversation.lastMessage?.body?.slice(0, 300) ?? null,
+    };
+  });
+  const sellers = (data.commissions?.bySeller ?? []).map((seller) => (seller.name ?? '').slice(0, 120)).filter(Boolean).slice(0, 30);
+  return { context: { requests, quotes, conversations, sellers }, refs };
+}
+
+function money(value: number, currency: string) {
+  return new Intl.NumberFormat('es-AR', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
+}
+
+/** Borrador con lo que dictó el vendedor (precios por renglón, plazo, condiciones). */
+function draftTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const byRef = ai.draft.request_ref ? refs.requests[ai.draft.request_ref] : undefined;
+  const pending = newRequests(data);
+  const target = data.openRequests.find((request) => request.id === byRef) ?? (pending.length === 1 ? pending[0] : undefined);
+  if (!target) {
+    const list = pending.slice(0, 8).map((request) => requestItem(data, request));
+    return {
+      intent: 'draft_quote',
+      reply: list.length
+        ? '¿Cuál querés cotizar? Decime cuál y los precios, por ejemplo: "la primera a 900 el metro, 10 días".'
+        : 'No tenés solicitudes sin cotizar en este momento.',
+      cards: list.length ? [{ kind: 'requests', items: list }] : [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const lines = draftLines(target).map((line, index) => {
+    const said = ai.draft.prices.find((price) => price.line === index + 1);
+    return {
+      ...line,
+      currency: ai.draft.currency,
+      unitPrice: said?.unavailable ? null : (said?.unit_price ?? null),
+      unavailable: said?.unavailable ?? false,
+    };
+  });
+  const draft: SellerQuoteDraftRecord = {
+    requestId: target.id,
+    title: target.title,
+    buyerCompanyName: target.buyerCompany?.name ?? 'Cliente',
+    lines,
+    leadTimeDays: ai.draft.lead_time_days,
+    notes: ai.draft.notes || null,
+    alreadyQuoted: quoted(data, target.id),
+  };
+  const priced = lines.filter((line) => line.unitPrice);
+  const missing = lines.filter((line) => !line.unitPrice && !line.unavailable);
+  const buyer = draft.buyerCompanyName;
+  let reply: string;
+  if (!priced.length && missing.length) {
+    reply = `Armé la cotización para ${buyer}. Decime el precio${lines.length > 1 ? ' de cada producto' : ''} y el plazo, o completalos acá, y tocá Enviar.`;
+  } else if (missing.length) {
+    reply = `Armé la cotización para ${buyer}. Falta el precio de ${missing.map((line) => line.product).join(' y ')}: decímelo o completalo acá y tocá Enviar.`;
+  } else {
+    const prices = priced.map((line) => `${line.product} a ${money(line.unitPrice!, line.currency)}`).join(', ');
+    const lead = draft.leadTimeDays ? `, entrega en ${draft.leadTimeDays} días` : '';
+    reply = `Listo, armé la cotización para ${buyer}: ${prices || 'sin productos disponibles'}${lead}. Revisala y tocá Enviar.`;
+  }
+  if (draft.alreadyQuoted) reply += ' Ya la habías cotizado: si la mandás, se actualiza.';
+  return { intent: 'draft_quote', reply, cards: [{ kind: 'quote_draft', draft }], suggestions: [] };
+}
+
+/** Respuesta y tarjetas a partir de lo que entendió Claude, con los datos reales. */
+export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, firstName: string, refs: SellerRefs): SellerAdvisorTurnRecord {
+  switch (ai.intent) {
+    case 'summary':
+      return mockSellerTurn('resumen', data, firstName);
+    case 'list_messages':
+      return mockSellerTurn('mensajes sin leer', data, firstName);
+    case 'list_clients':
+      return mockSellerTurn('mis clientes', data, firstName);
+    case 'commissions':
+      return commissionsTurn(normalize(ai.seller_name ?? ''), data);
+    case 'draft_quote':
+      return draftTurn(ai, data, refs);
+    case 'reply_message': {
+      const id = ai.conversation_ref ? refs.conversations[ai.conversation_ref] : undefined;
+      const target = data.conversations.find((conversation) => conversation.id === id) ?? (unread(data).length === 1 ? unread(data)[0] : undefined);
+      if (!target) return mockSellerTurn('mensajes sin leer', data, firstName);
+      return {
+        intent: 'reply_message',
+        reply: `Te dejé la respuesta para ${target.buyerCompanyName}. Revisala y tocá Enviar.`,
+        cards: [{ kind: 'conversations', items: [{ ...conversationItem(target), suggestedReply: ai.reply_text?.trim() || suggestReply(target) }] }],
+        suggestions: ['Mensajes sin leer', '¿Qué solicitudes tengo sin cotizar?'],
+      };
+    }
+    case 'list_quotes': {
+      const status = ai.quote_filter === 'waiting' ? 'SUBMITTED' : ai.quote_filter === 'awarded' ? 'AWARDED' : null;
+      const all = status ? data.myQuotes.filter((quote) => quote.status === status) : data.myQuotes;
+      const items = all.slice(0, 8).map(quoteItem);
+      const what = status === 'SUBMITTED' ? 'esperando respuesta del cliente' : status === 'AWARDED' ? 'aceptadas' : 'enviadas';
+      const pending = newRequests(data).length;
+      return {
+        intent: 'list_quotes',
+        reply: items.length
+          ? `Tenés ${plural(all.length, 'cotización', 'cotizaciones')} ${what}.`
+          : `No tenés cotizaciones ${what}.${pending ? ` Eso sí: tenés ${plural(pending, 'solicitud', 'solicitudes')} sin cotizar.` : ''}`,
+        cards: items.length ? [{ kind: 'quotes', items }] : [],
+        suggestions: pending ? ['¿Qué solicitudes tengo sin cotizar?', 'Mensajes sin leer'] : HELP_SUGGESTIONS,
+      };
+    }
+    case 'list_requests': {
+      const ordered = requestsInOrder(data);
+      const picked = ai.request_refs.map((ref) => refs.requests[ref]).filter(Boolean);
+      const pool = picked.length
+        ? ordered.filter((request) => picked.includes(request.id))
+        : ai.request_filter === 'not_quoted'
+          ? newRequests(data)
+          : ai.request_filter === 'quoted'
+            ? ordered.filter((request) => quoted(data, request.id))
+            : ordered;
+      const items = pool.slice(0, 8).map((request) => requestItem(data, request));
+      const pending = items.filter((item) => !item.quoted);
+      let reply: string;
+      if (!items.length) {
+        reply =
+          ai.request_filter === 'quoted'
+            ? 'Todavía no cotizaste ninguna de las solicitudes abiertas.'
+            : ai.request_filter === 'not_quoted' && data.openRequests.length
+              ? 'No tenés solicitudes sin cotizar: ya respondiste todas. ¡Bien ahí!'
+              : 'No hay solicitudes abiertas para tu empresa por ahora.';
+      } else if (!pending.length) {
+        reply = `${items.length === 1 ? 'Esta es la que ya cotizaste' : `Estas son las ${items.length} que ya cotizaste`} y siguen abiertas.`;
+      } else {
+        reply = `Tenés ${plural(pending.length, 'solicitud', 'solicitudes')} sin cotizar. Decime los precios de alguna y te armo la cotización, o tocá Armar borrador.`;
+      }
+      return {
+        intent: 'list_requests',
+        reply,
+        cards: items.length ? [{ kind: 'requests', items }] : [],
+        suggestions: pending.length ? [`Cotizá ${pending[0].title}`, 'Mensajes sin leer'] : ['Cotizaciones para seguir', 'Mensajes sin leer'],
+      };
+    }
+    default:
+      return {
+        intent: ai.intent,
+        reply: ai.reply.trim() || 'Puedo mostrarte las solicitudes sin cotizar, armarte y mandar cotizaciones, responder mensajes y ver tus comisiones. ¿Qué necesitás?',
+        cards: [],
+        suggestions: HELP_SUGGESTIONS,
+      };
+  }
 }

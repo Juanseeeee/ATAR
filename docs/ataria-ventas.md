@@ -1,5 +1,7 @@
 # ATARIA de ventas: contrato para el backend
 
+> **Estado actual (dic 2026):** la conversación ya usa Claude con `POST /api/assistant/seller/interpret`. La pantalla manda los mensajes y los datos del vendedor con refs cortas (S1 = solicitud, C1 = cotización, M1 = chat). Claude devuelve la intención y sus parámetros: filtros, solicitud a cotizar, precios por renglón, plazo y respuesta al cliente (esquema en `apps/api/src/assistant/seller-advisor.ai.ts`). Las tarjetas se arman con los datos reales, con `sellerTurnFromAi` de `seller-advisor-mock.ts`. La cotización y la respuesta al cliente se mandan desde la tarjeta con un toque, usando los endpoints de siempre (`POST /quotes/request/:id` y `POST /conversations/:id/messages`), que controlan los permisos. El reconocimiento por palabras clave queda solo como respaldo cuando la IA no está disponible (404 o 503). Lo de abajo es el diseño original de `/seller/turn`.
+
 El inicio del vendedor y del proveedor (`/dashboard/proveedor`) ahora es ATARIA como asistente de ventas, con el mismo diseño que el inicio del comprador.
 
 El frontend ya está hecho, pero el servidor todavía no tiene los dos endpoints. Mientras no existan (responden **404**), la pantalla usa un simulador (`apps/web/src/lib/seller-advisor-mock.ts`). El simulador reconoce frases por palabras clave y responde con los datos reales del vendedor: solicitudes, cotizaciones y chats.

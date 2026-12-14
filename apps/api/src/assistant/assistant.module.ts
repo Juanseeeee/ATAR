@@ -15,6 +15,8 @@ import { ChatQuotesController } from './chat-quotes.controller';
 import { ChatQuotesService } from './chat-quotes.service';
 import { ElevenLabsClient } from './elevenlabs.client';
 import { RequestAssistantAi } from './request-assistant.ai';
+import { SellerAdvisorAi } from './seller-advisor.ai';
+import { SellerAdvisorService } from './seller-advisor.service';
 import { SupplierAdvisorAi } from './supplier-advisor.ai';
 import { SupplierSearchService } from './supplier-search';
 
@@ -29,6 +31,8 @@ import { SupplierSearchService } from './supplier-search';
     ChatQuoteAi,
     RequestAssistantAi,
     SupplierAdvisorAi,
+    SellerAdvisorAi,
+    SellerAdvisorService,
     SupplierSearchService,
     ElevenLabsClient,
   ],

@@ -906,9 +906,48 @@ export type SellerQuoteDraftRecord = {
   requestId: string;
   title: string;
   buyerCompanyName: string;
-  lines: { product: string; quantity: string; unitPrice?: number | null; currency: string }[];
+  lines: {
+    product: string;
+    quantity: string;
+    unitPrice?: number | null;
+    currency: string;
+    /** Renglón de la solicitud: con él la cotización se manda desde la tarjeta. */
+    requestItemId?: string;
+    /** El vendedor dijo que este producto no lo tiene. */
+    unavailable?: boolean;
+  }[];
   leadTimeDays?: number | null;
   notes?: string | null;
+  /** Ya la había cotizado: si la manda de nuevo, se actualiza. */
+  alreadyQuoted?: boolean;
+};
+
+/** Lo que la pantalla le pasa a ATARIA de ventas: sus datos con refs cortas (S1, C1, M1). */
+export type SellerInterpretContext = {
+  requests: { ref: string; title: string; buyer: string; city: string | null; quoted: boolean; lines: { n: number; product: string; quantity: string | null }[] }[];
+  quotes: { ref: string; title: string; buyer: string; status: string }[];
+  conversations: { ref: string; buyer: string; context: string; unread: number; lastMessage: string | null }[];
+  sellers: string[];
+};
+
+/** Lo que entendió ATARIA de ventas (las tarjetas se arman con los datos reales). */
+export type SellerInterpretRecord = {
+  intent: SellerAdvisorTurnRecord['intent'];
+  reply: string;
+  request_filter: 'not_quoted' | 'quoted' | 'all';
+  request_refs: string[];
+  quote_filter: 'waiting' | 'awarded' | 'all';
+  conversation_ref: string | null;
+  reply_text: string | null;
+  draft: {
+    request_ref: string | null;
+    prices: { line: number; unit_price: number | null; unavailable: boolean }[];
+    currency: 'ARS' | 'USD';
+    lead_time_days: number | null;
+    notes: string;
+    send: boolean;
+  };
+  seller_name: string | null;
 };
 
 /** Tarjetas que ATARIA puede mostrar debajo de su respuesta. */
@@ -2346,6 +2385,13 @@ export const atarApi = {
   /** ATARIA de ventas: resumen del día (ver docs/ataria-ventas.md). */
   sellerAdvisorSummary(token: string) {
     return request<SellerDailySummaryRecord>('/assistant/seller/summary', undefined, token);
+  },
+  /** ATARIA de ventas: Claude interpreta lo que pide el vendedor sobre sus datos. */
+  sellerAdvisorInterpret(payload: { messages: { role: 'user' | 'assistant'; text: string }[]; context: SellerInterpretContext }, token: string) {
+    return request<SellerInterpretRecord>('/assistant/seller/interpret', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
   },
   /** ATARIA de ventas: un turno de la conversación (ver docs/ataria-ventas.md). */
   sellerAdvisorTurn(payload: SellerAdvisorTurnPayload, token: string) {
