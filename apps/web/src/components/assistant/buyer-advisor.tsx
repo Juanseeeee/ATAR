@@ -16,6 +16,7 @@ import {
   type AdvisorLineView,
   type AdvisorLocationRecord,
   type AdvisorOptionsRecord,
+  type AdvisorReceivedQuotesRecord,
   type AdvisorRanking,
   type AdvisorState,
   type AdvisorSupplierRecord,
@@ -23,6 +24,7 @@ import {
   type AdvisorTurnRecord,
   type LocalityRecord,
 } from '@/lib/atar-api';
+import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
 import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
 import { getDefaultUnit } from '@/lib/request-units';
 import { AtariaShowcase, AtarBrand, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard } from './advisor-home';
@@ -62,6 +64,7 @@ type Entry =
   | { id: string; kind: 'location' }
   | { id: string; kind: 'contact'; contact: AdvisorContactRecord; sentConversationId?: string }
   | { id: string; kind: 'matches'; matches: NonNullable<AdvisorTurnRecord['supplierMatches']> }
+  | { id: string; kind: 'received'; received: AdvisorReceivedQuotesRecord; awardedQuoteId?: string }
   | { id: string; kind: 'no-suppliers'; lines: AdvisorLineView[] };
 
 type Attachment = { image?: PreparedImage; pdf?: { data: string; name: string } };
@@ -378,6 +381,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     message?: string;
     contact?: AdvisorContactRecord | null;
     supplierMatches?: AdvisorTurnRecord['supplierMatches'];
+    receivedQuotes?: AdvisorReceivedQuotesRecord | null;
   }) {
     const previous = stateRef.current.lines;
     const lines = result.lines ?? previous;
@@ -411,6 +415,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     if (result.sellerChoices && hasLines) next.push({ id: newId(), kind: 'sellers', choices: result.sellerChoices });
     if (result.contact) next.push({ id: newId(), kind: 'contact', contact: result.contact });
     if (result.supplierMatches?.length) next.push({ id: newId(), kind: 'matches', matches: result.supplierMatches });
+    if (result.receivedQuotes) next.push({ id: newId(), kind: 'received', received: result.receivedQuotes });
 
     stateRef.current = { ...stateRef.current, lines };
     setState((current) => ({
@@ -602,6 +607,31 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     } catch (caught) {
       setError(errorText(caught, 'No pude ver los vendedores de esas empresas. Probá de nuevo.'));
       return null;
+    }
+  }
+
+  // Después de aceptar una cotización: "¿Emitimos la orden de compra?".
+  const [issueFor, setIssueFor] = useState<{ requestId: string; supplierName: string } | null>(null);
+
+  /** "Aceptar" en la tarjeta de cotizaciones recibidas: adjudica y pasa a la orden de compra. */
+  async function awardQuote(entryId: string, received: AdvisorReceivedQuotesRecord, quoteId: string) {
+    const quote = received.quotes.find((item) => item.id === quoteId);
+    if (!quote || !token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      await atarApi.awardQuote(received.requestId, { quoteId }, token);
+      setEntries((current) => current.map((entry) => (entry.id === entryId && entry.kind === 'received' ? { ...entry, awardedQuoteId: quoteId } : entry)));
+      celebrate();
+      const reply = `Listo, aceptaste la cotización de ${quote.supplierName}. Ahora emitimos la orden de compra: sin ella el proveedor no puede empezar.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      void voice.speak(reply);
+      setIssueFor({ requestId: received.requestId, supplierName: quote.supplierName });
+    } catch (caught) {
+      setError(errorText(caught, 'No pude aceptar la cotización. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -852,6 +882,7 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
                 onPickLocation={(locality, remember) => void pickLocation(locality, remember)}
                 onPublish={publishOpenRequest}
                 onSend={(contact, body) => void sendContact(entry.id, contact, body)}
+                onAward={(received, quoteId) => void awardQuote(entry.id, received, quoteId)}
                 lines={state.lines}
               />
             ))}
@@ -956,6 +987,117 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
         </div>
       </div>
     </div>
+      {issueFor ? (
+        <IssueOrderDialog
+          justAwarded
+          onClose={() => {
+            setIssueFor(null);
+            append({ id: newId(), kind: 'text', role: 'assistant', text: 'Te queda pendiente emitir la orden de compra: la emitís desde Mis solicitudes cuando quieras. Sin ella el proveedor no puede empezar.' });
+          }}
+          onIssued={() => {
+            setIssueFor(null);
+            const reply = 'Orden de compra emitida: le llegó al proveedor por el chat. Te aviso cuando la confirme.';
+            append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+            void voice.speak(reply);
+          }}
+          open
+          requestId={issueFor.requestId}
+          supplierName={issueFor.supplierName}
+          token={token}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function quoteMoney(value: number | null, currency: string) {
+  if (value === null) return 'A consultar';
+  return new Intl.NumberFormat('es-AR', { style: 'currency', currency: currency || 'ARS', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
+}
+
+/**
+ * Cotizaciones que le llegaron para un pedido: precio, plazo y qué cotizó cada
+ * una. Se acepta con un toque (la que pidió por voz viene marcada).
+ */
+function ReceivedQuotesCard({
+  received,
+  busy,
+  awardedQuoteId,
+  onAward,
+}: {
+  received: AdvisorReceivedQuotesRecord;
+  busy: boolean;
+  awardedQuoteId?: string;
+  onAward: (quoteId: string) => void;
+}) {
+  const canAward = received.awardable && !awardedQuoteId;
+  const choice = received.quotes.find((quote) => quote.id === received.choiceId);
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white">
+      <div className="border-b border-slate-100 px-4 py-3">
+        <p className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Cotizaciones recibidas</p>
+        <p className="mt-0.5 text-[15px] font-bold text-slate-950">{received.title}</p>
+      </div>
+      {received.quotes.length ? (
+        <ul className="divide-y divide-slate-100">
+          {received.quotes.map((quote) => {
+            const chosen = quote.id === received.choiceId || quote.id === awardedQuoteId;
+            const awarded = quote.status === 'AWARDED' || quote.id === awardedQuoteId;
+            return (
+              <li className={`flex flex-wrap items-center gap-3 px-4 py-3 ${chosen ? 'bg-[#eef2ff]' : ''}`} key={quote.id}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14.5px] font-semibold text-slate-900">{quote.supplierName}</span>
+                  <span className="block text-[12.5px] text-slate-500">
+                    {[
+                      quote.leadTimeDays ? `Entrega en ${quote.leadTimeDays} días` : null,
+                      quote.quotedLines < quote.totalLines ? `Cotizó ${quote.quotedLines} de ${quote.totalLines} productos` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || 'Cotización completa'}
+                  </span>
+                </span>
+                <span className="text-right">
+                  <span className="block text-[15px] font-bold text-slate-950">{quoteMoney(quote.amount, quote.currency)}</span>
+                  {awarded ? (
+                    <span className="text-[12px] font-semibold text-emerald-700">Aceptada</span>
+                  ) : quote.status === 'REJECTED' ? (
+                    <span className="text-[12px] text-slate-500">No elegida</span>
+                  ) : null}
+                </span>
+                <span className="flex w-full justify-end gap-2 sm:w-auto">
+                  <Link className={`${secondaryButton} h-9 px-3 text-[13px]`} href={`/dashboard/comprador/cotizaciones/${quote.id}`}>
+                    Ver
+                  </Link>
+                  {canAward && quote.status === 'SUBMITTED' ? (
+                    <button
+                      className={`${chosen ? primaryButton : secondaryButton} h-9 px-3.5 text-[13px]`}
+                      disabled={busy}
+                      onClick={() => onAward(quote.id)}
+                      type="button"
+                    >
+                      Aceptar
+                    </button>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="px-4 py-3 text-[13.5px] text-slate-600">Todavía no llegó ninguna. Te avisamos apenas cotice un proveedor.</p>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2.5">
+        <span className="text-[12px] text-slate-500">
+          {canAward && choice
+            ? `Al aceptar la de ${choice.supplierName}, las demás quedan rechazadas.`
+            : canAward && received.quotes.length > 1
+              ? 'Al aceptar una, las demás quedan rechazadas.'
+              : ''}
+        </span>
+        <Link className="text-[13px] font-semibold text-[#1f5bff] hover:underline" href={`/dashboard/comprador/solicitudes/${received.requestId}`}>
+          Ver la solicitud
+        </Link>
+      </div>
     </div>
   );
 }
@@ -1045,6 +1187,7 @@ function EntryView({
   onSend,
   onOpenChat,
   onPublish,
+  onAward,
 }: {
   entry: Entry;
   busy: boolean;
@@ -1063,7 +1206,11 @@ function EntryView({
   onSend: (contact: AdvisorContactRecord, body: string) => void;
   onOpenChat: (conversationId: string) => void;
   onPublish: (lines: AdvisorLineRecord[]) => void;
+  onAward: (received: AdvisorReceivedQuotesRecord, quoteId: string) => void;
 }) {
+  if (entry.kind === 'received') {
+    return <ReceivedQuotesCard awardedQuoteId={entry.awardedQuoteId} busy={busy} onAward={(quoteId) => onAward(entry.received, quoteId)} received={entry.received} />;
+  }
   if (entry.kind === 'text') {
     return entry.role === 'user' ? (
       <Bubble from="me">

@@ -60,6 +60,8 @@ export const AdvisorTurnSchema = z.object({
     'find_suppliers',
     'show_ranking',
     'send_quotes',
+    'check_quotes',
+    'award_quote',
     'contact_supplier',
     'set_location',
     'other',
@@ -93,6 +95,18 @@ export const AdvisorTurnSchema = z.object({
     .array(z.string())
     .describe(
       'send_quotes: empresas a las que se lo quiere mandar, ademas de "todos" si corresponde. Con el nombre EXACTO de shownSuppliers si estan ahi (posiciones contadas desde 1); las que no estan, como las dijo. [] si no nombro ninguna.',
+    ),
+  request_hint: z
+    .string()
+    .nullable()
+    .describe(
+      'check_quotes / award_quote: palabras del pedido del que habla si lo nombro ("las telas", "big bags"); null si habla del ultimo.',
+    ),
+  pick: z
+    .enum(['cheapest', 'fastest'])
+    .nullable()
+    .describe(
+      'award_quote: cheapest si elige "la mas barata", fastest si elige "la que entrega antes". null si nombro la empresa o no eligio.',
     ),
   location: z
     .string()
@@ -149,6 +163,11 @@ Proveedores:
 - Si quiere ver todos o un numero ("mostrame los seis", "quiero verlos a todos") y no dice un orden, intent "show_ranking" con ranking null: la app muestra todos los que encontro, en el ultimo orden elegido.
 - Cuando pide que le mandes el pedido o la cotizacion a proveedores concretos ("mandaselo a los seis", "pedile a todos", "a los tres primeros", "enviasela tambien a Proveedor Telas"), intent "send_quotes": all_suppliers true si dice todos o todos los encontrados, y en supplier_names cada empresa que nombra o señala por posicion (aunque no este en la lista: la app la busca en ATAR). Hacelo en un solo paso aunque combine varias cosas ("a los seis y ademas a X"): no lo dividas en dos turnos. Si todavia no hay renglones, pregunta que necesita. Reply corto: "Dale, te los dejo marcados; tocá Enviar." (la app agrega cuantos son).
 - Cuando quiere chatear con una empresa de la lista ("quiero hablar con el segundo", "escribile a Plasticos del Sur"), intent "contact_supplier" y en supplier_name el nombre EXACTO como figura en shownSuppliers (si dijo una posicion, contá desde 1 en ese orden). Si nombra una empresa que no esta en la lista, ponelo como lo dijo. Reply: "Te preparo el mensaje para el vendedor de X; revisalo y tocá Enviar."
+
+Cotizaciones recibidas (pedidos que ya mando):
+- "¿me llego alguna cotizacion?", "¿que me cotizaron para las telas?", "¿como viene mi ultimo pedido?": intent "check_quotes"; request_hint con palabras del pedido si lo nombro, null si habla del ultimo. La app busca las cotizaciones reales y las muestra; vos no sabes cuales hay, no inventes. Reply corto: "Dale, me fijo."
+- "acepta la de Plasticos del Sur", "quedate con la mas barata", "adjudicasela a la que entrega antes": intent "award_quote"; supplier_name si nombra la empresa, pick cheapest o fastest si elige por precio o plazo, request_hint como arriba. Reply corto: "Dale, te la dejo lista para aceptar." Nunca digas que ya la aceptaste: lo confirma el cliente con un boton.
+- En estas dos intenciones devolve los renglones del estado tal cual (no los borres).
 
 Ubicacion:
 - Si dice donde esta o donde recibe ("estoy en Balcarce", "entrega en Rosario, Santa Fe"), completa location como "Localidad, Provincia" (provincia solo si la dijo o es obvia).

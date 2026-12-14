@@ -347,6 +347,8 @@ describe('AdvisorService', () => {
       supplier_name: null,
       all_suppliers: false,
       supplier_names: [],
+      request_hint: null,
+      pick: null,
       location: null,
       attachment_unreadable: false,
       ...partial,

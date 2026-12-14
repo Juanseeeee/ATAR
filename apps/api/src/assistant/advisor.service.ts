@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { MembershipRole } from '@prisma/client';
+import { MembershipRole, QuoteStatus, RequestStatus } from '@prisma/client';
 import * as z from 'zod';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { resolveCompanyId } from '../common/workspace.util';
@@ -261,7 +261,16 @@ export class AdvisorService {
       supplierMatches: null as
         | { id: string; name: string; city: string | null; sellers: string[] }[]
         | null,
+      /** "¿Me llegó alguna cotización?": las de un pedido ya enviado. */
+      receivedQuotes: null as ReceivedQuotes | null,
     };
+
+    if (result.intent === 'check_quotes' || result.intent === 'award_quote') {
+      return {
+        ...base,
+        ...(await this.receivedQuotes(result, buyerCompanyId)),
+      };
+    }
 
     if (result.intent === 'contact_supplier') {
       return {
@@ -344,6 +353,184 @@ export class AdvisorService {
       };
     }
     return { ...base, options };
+  }
+
+  /**
+   * Las cotizaciones que le llegaron para un pedido (el ultimo, o el que
+   * nombro) con el precio que ve el comprador. En "acepta la de X" queda
+   * marcada para aceptarla con un toque.
+   */
+  private async receivedQuotes(result: AdvisorTurn, buyerCompanyId: string) {
+    const requests = await this.prisma.request.findMany({
+      where: {
+        buyerCompanyId,
+        status: { notIn: [RequestStatus.DRAFT, RequestStatus.CANCELLED] },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        createdAt: true,
+        items: { select: { productName: true } },
+        _count: { select: { targetSuppliers: true } },
+        quotes: {
+          where: {
+            status: {
+              in: [
+                QuoteStatus.SUBMITTED,
+                QuoteStatus.AWARDED,
+                QuoteStatus.REJECTED,
+              ],
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            status: true,
+            amount: true,
+            currency: true,
+            leadTimeDays: true,
+            validUntil: true,
+            supplierCompany: { select: { name: true } },
+            items: { select: { availability: true, unitPrice: true } },
+          },
+        },
+      },
+    });
+    if (requests.length === 0) {
+      return {
+        reply:
+          'Todavía no mandaste ningún pedido. Contame qué necesitás y te lo armo.',
+      };
+    }
+
+    const hint = result.request_hint?.trim();
+    const request =
+      (hint &&
+        rankSupplierMatches(
+          hint,
+          requests.map((r) => ({
+            ...r,
+            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')}`,
+          })),
+        )[0]) ||
+      requests[0];
+    const totalLines = Math.max(request.items.length, 1);
+    const quotes: ReceivedQuote[] = request.quotes.map((quote) => ({
+      id: quote.id,
+      supplierName: quote.supplierCompany.name,
+      status: quote.status,
+      amount: quote.amount,
+      currency: quote.currency,
+      leadTimeDays: quote.leadTimeDays,
+      validUntil: quote.validUntil?.toISOString() ?? null,
+      quotedLines: quote.items.length
+        ? quote.items.filter(
+            (item) =>
+              item.availability !== 'UNAVAILABLE' && item.unitPrice !== null,
+          ).length
+        : totalLines,
+      totalLines,
+    }));
+    const awardable =
+      (request.status === RequestStatus.PUBLISHED ||
+        request.status === RequestStatus.REVIEWING) &&
+      quotes.some((q) => q.status === QuoteStatus.SUBMITTED);
+    const view: ReceivedQuotes = {
+      requestId: request.id,
+      title: request.title,
+      requestStatus: request.status,
+      createdAt: request.createdAt.toISOString(),
+      invited: request._count.targetSuppliers,
+      quotes,
+      awardable,
+      choiceId: null,
+    };
+    const label = `«${request.title}»`;
+    const open = quotes.filter((q) => q.status === QuoteStatus.SUBMITTED);
+    const awarded = quotes.find((q) => q.status === QuoteStatus.AWARDED);
+
+    if (awarded) {
+      return {
+        receivedQuotes: view,
+        reply: `Para ${label} ya aceptaste la cotización de ${awarded.supplierName}${awarded.amount !== null ? ` por ${money(awarded.amount, awarded.currency)}` : ''}. Seguí el pedido desde Mis solicitudes.`,
+      };
+    }
+    if (quotes.length === 0) {
+      const asked = view.invited
+        ? `Se lo pediste a ${view.invited === 1 ? '1 proveedor' : `${view.invited} proveedores`}; `
+        : '';
+      return {
+        receivedQuotes: view,
+        reply: `Todavía no te llegó ninguna cotización para ${label}. ${asked}te aviso apenas llegue una.`,
+      };
+    }
+
+    // Comparables: las que cotizaron todo, si hay; si no, todas.
+    const full = open.filter((q) => q.quotedLines >= totalLines);
+    const pool = (full.length ? full : open).filter((q) => q.amount !== null);
+    const cheapest = [...pool].sort(
+      (a, b) =>
+        Number(a.currency !== 'ARS') - Number(b.currency !== 'ARS') ||
+        a.amount! - b.amount!,
+    )[0];
+    const fastest = [...open]
+      .filter((q) => q.leadTimeDays !== null)
+      .sort((a, b) => a.leadTimeDays! - b.leadTimeDays!)[0];
+    const partial = open.filter((q) => q.quotedLines < totalLines).length;
+
+    if (result.intent === 'award_quote') {
+      if (!awardable) {
+        return {
+          receivedQuotes: view,
+          reply: `No hay cotizaciones para aceptar en ${label} todavía.`,
+        };
+      }
+      const named = result.supplier_name?.trim()
+        ? rankSupplierMatches(
+            result.supplier_name,
+            open.map((q) => ({ ...q, name: q.supplierName })),
+          )[0]
+        : undefined;
+      const choice =
+        named ??
+        (result.pick === 'fastest'
+          ? fastest
+          : result.pick === 'cheapest'
+            ? cheapest
+            : undefined) ??
+        (open.length === 1 ? open[0] : undefined);
+      if (!choice) {
+        return {
+          receivedQuotes: view,
+          reply: result.supplier_name
+            ? `No encontré una cotización de "${result.supplier_name}" para ${label}. ¿Cuál querés aceptar?`
+            : '¿Cuál querés aceptar? Decime la empresa, o "la más barata".',
+        };
+      }
+      return {
+        receivedQuotes: { ...view, choiceId: choice.id },
+        reply: `Te dejo lista la de ${choice.supplierName}${choice.amount !== null ? ` por ${money(choice.amount, choice.currency)}` : ''}${choice.leadTimeDays ? `, entrega en ${choice.leadTimeDays} días` : ''}. Tocá Aceptar; las demás quedan rechazadas y después emitimos la orden de compra.`,
+      };
+    }
+
+    const count =
+      open.length === 1 ? 'una cotización' : `${open.length} cotizaciones`;
+    const best =
+      open.length > 1 && cheapest
+        ? ` La más barata es la de ${cheapest.supplierName}, ${money(cheapest.amount!, cheapest.currency)}${cheapest.leadTimeDays ? `, entrega en ${cheapest.leadTimeDays} días` : ''}.`
+        : open.length === 1 && open[0].amount !== null
+          ? ` Es de ${open[0].supplierName}, ${money(open[0].amount, open[0].currency)}${open[0].leadTimeDays ? `, entrega en ${open[0].leadTimeDays} días` : ''}.`
+          : '';
+    const partialText = partial
+      ? ` ${partial === 1 ? 'Una no cotizó' : `${partial} no cotizaron`} todos los productos.`
+      : '';
+    return {
+      receivedQuotes: view,
+      reply: `Sí, te ${open.length === 1 ? 'llegó' : 'llegaron'} ${count} para ${label}.${best}${partialText} ¿Querés aceptar alguna? Decime cuál o tocá Aceptar.`,
+    };
   }
 
   private ranked(
@@ -603,6 +790,42 @@ export class AdvisorService {
       ? { latitude: locality.latitude, longitude: locality.longitude }
       : null;
   }
+}
+
+export type ReceivedQuote = {
+  id: string;
+  supplierName: string;
+  status: QuoteStatus;
+  /** Precio final para el comprador (ya incluye las comisiones). */
+  amount: number | null;
+  currency: string;
+  leadTimeDays: number | null;
+  validUntil: string | null;
+  quotedLines: number;
+  totalLines: number;
+};
+
+export type ReceivedQuotes = {
+  requestId: string;
+  title: string;
+  requestStatus: RequestStatus;
+  createdAt: string;
+  /** Proveedores a los que se lo pidio (0 si fue una solicitud abierta). */
+  invited: number;
+  quotes: ReceivedQuote[];
+  /** Todavia se puede aceptar una. */
+  awardable: boolean;
+  /** La que pidio aceptar ("acepta la de X"): queda marcada. */
+  choiceId: string | null;
+};
+
+function money(value: number, currency: string) {
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: currency || 'ARS',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 function toAiLine(line: OrderLine): AdvisorLine {
