@@ -8,6 +8,8 @@ import { AdvisorService } from './advisor.service';
 import { AssistantService } from './assistant.service';
 import { AdvisorOptionsDto, AdvisorRequestQuotesDto, AdvisorSendToSellerDto, AdvisorSupplierSellersDto } from './dto/advisor-orders.dto';
 import { AdvisorRankDto, AssistantSpeakDto, AssistantTranscribeDto, AssistantTurnDto } from './dto/assistant.dto';
+import { SellerInterpretDto } from './dto/seller-advisor.dto';
+import { SellerAdvisorService } from './seller-advisor.service';
 
 /**
  * Asistente del comprador: el asesor de compra (pantalla principal), el armado
@@ -20,6 +22,7 @@ export class AssistantController {
     private readonly assistantService: AssistantService,
     private readonly advisorService: AdvisorService,
     private readonly advisorOrders: AdvisorOrdersService,
+    private readonly sellerAdvisor: SellerAdvisorService,
   ) {}
 
   /** Que partes estan configuradas (para mostrar u ocultar el microfono y la voz). */
@@ -78,6 +81,13 @@ export class AssistantController {
   @HttpCode(200)
   advisorSupplierSellers(@CurrentUser() user: AuthUser, @Body() dto: AdvisorSupplierSellersDto, @ActiveCompanyId() activeCompanyId?: string) {
     return this.advisorOrders.supplierSellers(user, dto.supplierCompanyIds, activeCompanyId);
+  }
+
+  /** ATARIA de ventas: que quiere el vendedor y con que datos (las tarjetas las arma la pantalla). */
+  @Post('seller/interpret')
+  @HttpCode(200)
+  sellerInterpret(@CurrentUser() user: AuthUser, @Body() dto: SellerInterpretDto) {
+    return this.sellerAdvisor.interpret(user, dto);
   }
 
   @Post('transcribe')

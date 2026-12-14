@@ -14,7 +14,8 @@ import {
   type SellerDailySummaryRecord,
   type SellerQuoteDraftRecord,
 } from '@/lib/atar-api';
-import { buildSellerSummary, mockSellerTurn, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
+import { buildSellerContext, buildSellerSummary, mockSellerTurn, sellerTurnFromAi, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
+import { SUPPLIER_COUNTERS_REFRESH_EVENT } from '@/lib/dashboard-hooks';
 import { useWorkspace } from '@/components/auth/workspace-provider';
 import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
@@ -30,9 +31,12 @@ import { useVoiceIO } from './use-voice-io';
  * - En el primer ingreso del día ATARIA saluda con el resumen: solicitudes
  *   nuevas, mensajes sin leer, cotizaciones para seguir y pedidos para
  *   actualizar, y lo dice en voz alta si la voz está activada.
- * - La conversación usa /assistant/seller/turn. Mientras el servidor no lo
- *   tenga (404), responde lib/seller-advisor-mock con los datos reales.
- *   Contrato completo: docs/ataria-ventas.md.
+ * - Claude interpreta cada mensaje (/assistant/seller/interpret) sobre los
+ *   datos del vendedor y las tarjetas se arman con esos datos reales
+ *   (lib/seller-advisor-mock). Si la IA no está disponible, responde el
+ *   reconocimiento por palabras clave. Ver docs/ataria-ventas.md.
+ * - Las cotizaciones y las respuestas a clientes se mandan desde la tarjeta,
+ *   con un toque, después de revisarlas.
  */
 
 const BASE = '/dashboard/proveedor';
@@ -157,10 +161,12 @@ export default function SellerAdvisor({
   const entriesRef = useRef<Entry[]>([]);
   const greetedRef = useRef(false);
 
-  const data: SellerData = { openRequests, myQuotes, conversations, commissions };
+  // Solicitudes cotizadas desde ATARIA en esta sesión (hasta que se recarguen los datos).
+  const [sentRequestIds, setSentRequestIds] = useState<string[]>([]);
+  const data: SellerData = { openRequests, myQuotes, conversations, commissions, sentRequestIds };
   const dataRef = useRef(data);
   useEffect(() => {
-    dataRef.current = { openRequests, myQuotes, conversations, commissions };
+    dataRef.current = { openRequests, myQuotes, conversations, commissions, sentRequestIds };
     entriesRef.current = entries;
   });
 
@@ -279,17 +285,21 @@ export default function SellerAdvisor({
         result = mockSellerTurn(trimmed, dataRef.current, firstName);
       } else {
         try {
-          result = await atarApi.sellerAdvisorTurn(
+          const { context, refs } = buildSellerContext(dataRef.current);
+          const ai = await atarApi.sellerAdvisorInterpret(
             {
               messages: history
                 .filter((entry): entry is Extract<Entry, { kind: 'text' }> => entry.kind === 'text')
                 .slice(-40)
                 .map((entry) => ({ role: entry.role, text: entry.text })),
+              context,
             },
             token,
           );
+          result = sellerTurnFromAi(ai, dataRef.current, firstName, refs);
         } catch (caught) {
-          if (!(caught instanceof ApiError) || caught.status !== 404) throw caught;
+          // Sin IA (servidor viejo o sin ANTHROPIC_API_KEY): palabras clave.
+          if (!(caught instanceof ApiError) || (caught.status !== 404 && caught.status !== 503)) throw caught;
           mockRef.current = true;
           await new Promise((resolve) => window.setTimeout(resolve, 700));
           result = mockSellerTurn(trimmed, dataRef.current, firstName);
@@ -301,6 +311,18 @@ export default function SellerAdvisor({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Cotización mandada desde la tarjeta: ATARIA lo confirma y la saca de pendientes. */
+  function quoteSent(requestId: string, buyerName: string) {
+    setSentRequestIds((current) => (current.includes(requestId) ? current : [...current, requestId]));
+    window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+    const left = dataRef.current.openRequests.filter(
+      (request) => request.id !== requestId && !dataRef.current.myQuotes.some((quote) => quote.requestId === request.id) && !(dataRef.current.sentRequestIds ?? []).includes(request.id),
+    ).length;
+    const reply = `Listo, le mandé la cotización a ${buyerName}. Te aviso cuando responda.${left ? ` Te ${left === 1 ? 'queda 1 solicitud' : `quedan ${left} solicitudes`} sin cotizar.` : ' Ya no te quedan solicitudes sin cotizar.'}`;
+    append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, ...(left ? [{ id: newId(), kind: 'suggestions' as const, items: ['¿Qué solicitudes tengo sin cotizar?'] }] : []));
+    void voice.speak(reply);
   }
 
   function sendText(value = text) {
@@ -453,7 +475,7 @@ export default function SellerAdvisor({
                   ) : null
                 ) : (
                   <div className="pl-0 sm:pl-[52px]" key={entry.id}>
-                    <CardView card={entry.card} firstName={firstName} onAsk={sendText} />
+                    <CardView card={entry.card} firstName={firstName} onAsk={sendText} onQuoteSent={quoteSent} token={token} />
                   </div>
                 ),
               )}
@@ -646,7 +668,19 @@ const QUOTE_STATUS: Record<string, { label: string; className: string }> = {
   WITHDRAWN: { label: 'Retirada', className: 'bg-slate-100 text-slate-600' },
 };
 
-function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; firstName: string; onAsk: (question: string) => void }) {
+function CardView({
+  card,
+  firstName,
+  token,
+  onAsk,
+  onQuoteSent,
+}: {
+  card: SellerAdvisorCardRecord;
+  firstName: string;
+  token: string;
+  onAsk: (question: string) => void;
+  onQuoteSent: (requestId: string, buyerName: string) => void;
+}) {
   if (card.kind === 'summary') {
     return <SummaryCard firstName={firstName} firstToday={false} onAsk={onAsk} summary={card.summary} />;
   }
@@ -705,26 +739,14 @@ function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; f
               </span>
             </div>
             {item.suggestedReply ? (
-              <div className="mt-3 rounded-xl bg-indigo-50 p-3">
-                <p className="text-[12px] font-bold text-indigo-700">Respuesta sugerida por ATARIA</p>
-                <p className="mt-1 text-[13.5px] leading-snug text-slate-800">{item.suggestedReply}</p>
+              <SuggestedReply conversationId={item.id} initial={item.suggestedReply} token={token} />
+            ) : (
+              <div className="mt-3 flex justify-end">
+                <Link className="inline-flex h-9 items-center rounded-xl bg-indigo-600 px-3.5 text-[13px] font-semibold hover:bg-indigo-700" href={`${BASE}/mensajes?c=${item.id}`}>
+                  <span className="text-white">Abrir chat</span>
+                </Link>
               </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap justify-end gap-2">
-              {item.suggestedReply ? (
-                <button
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-[13px] font-semibold text-slate-700 hover:bg-slate-50"
-                  onClick={() => void navigator.clipboard?.writeText(item.suggestedReply ?? '').catch(() => undefined)}
-                  type="button"
-                >
-                  <Icon className="h-4 w-4" name="copy" />
-                  Copiar respuesta
-                </button>
-              ) : null}
-              <Link className="inline-flex h-9 items-center rounded-xl bg-indigo-600 px-3.5 text-[13px] font-semibold hover:bg-indigo-700" href={`${BASE}/mensajes?c=${item.id}`}>
-                <span className="text-white">Abrir chat</span>
-              </Link>
-            </div>
+            )}
           </li>
         ))}
       </ul>
@@ -756,7 +778,7 @@ function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; f
     );
   }
   if (card.kind === 'quote_draft') {
-    return <QuoteDraftCard draft={card.draft} />;
+    return <QuoteDraftCard draft={card.draft} onSent={onQuoteSent} token={token} />;
   }
   if (card.kind === 'commissions') {
     return (
@@ -814,10 +836,114 @@ function CardView({ card, firstName, onAsk }: { card: SellerAdvisorCardRecord; f
   );
 }
 
-/** Borrador de cotización: el vendedor completa precio y plazo y la termina en la solicitud. */
-function QuoteDraftCard({ draft }: { draft: SellerQuoteDraftRecord }) {
+/** "1.100", "1100", "900,50" o "900.5" → número (punto de miles o decimal según cómo venga). */
+function parsePrice(value: string) {
+  const text = value.trim().replace(/[$\s]/g, '');
+  if (text.includes(',')) return Number(text.replace(/\./g, '').replace(',', '.'));
+  if (/^\d{1,3}(\.\d{3})+$/.test(text)) return Number(text.replace(/\./g, ''));
+  return Number(text);
+}
+
+/** Respuesta que propone ATARIA: se puede corregir y se manda al chat con un toque. */
+function SuggestedReply({ conversationId, initial, token }: { conversationId: string; initial: string; token: string }) {
+  const [body, setBody] = useState(initial);
+  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  async function send() {
+    if (!body.trim() || state !== 'idle') return;
+    setState('sending');
+    setError(null);
+    try {
+      await atarApi.sendConversationMessage(conversationId, { body: body.trim() }, token);
+      setState('sent');
+    } catch (caught) {
+      setState('idle');
+      setError(caught instanceof Error && caught.message ? caught.message : 'No se pudo mandar. Probá de nuevo.');
+    }
+  }
+  return (
+    <>
+      <div className="mt-3 rounded-xl bg-indigo-50 p-3">
+        <p className="text-[12px] font-bold text-indigo-700">{state === 'sent' ? 'Respuesta enviada' : 'Respuesta sugerida por ATARIA'}</p>
+        {state === 'sent' ? (
+          <p className="mt-1 text-[13.5px] leading-snug text-slate-800">{body}</p>
+        ) : (
+          <textarea
+            className="mt-1 w-full resize-none rounded-lg border border-indigo-100 bg-white px-2.5 py-2 text-[13.5px] leading-snug text-slate-800 outline-none focus:border-indigo-500"
+            onChange={(event) => setBody(event.target.value)}
+            rows={3}
+            value={body}
+          />
+        )}
+      </div>
+      {error ? <p className="mt-2 text-[12.5px] font-medium text-rose-600">{error}</p> : null}
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
+        <Link className="inline-flex h-9 items-center rounded-xl border border-slate-200 px-3 text-[13px] font-semibold text-slate-700 hover:bg-slate-50" href={`${BASE}/mensajes?c=${conversationId}`}>
+          Abrir chat
+        </Link>
+        {state !== 'sent' ? (
+          <button
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 text-[13px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+            disabled={!body.trim() || state === 'sending'}
+            onClick={() => void send()}
+            type="button"
+          >
+            <Icon className="h-4 w-4" name="send" />
+            {state === 'sending' ? 'Enviando…' : 'Enviar'}
+          </button>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Borrador de cotización con lo que dictó el vendedor: se corrige acá y se
+ * manda con un toque (o se termina en la solicitud si no tiene renglones).
+ */
+function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecord; token: string; onSent: (requestId: string, buyerName: string) => void }) {
   const [prices, setPrices] = useState<string[]>(() => draft.lines.map((line) => (line.unitPrice ? String(line.unitPrice) : '')));
+  const [unavailable, setUnavailable] = useState<boolean[]>(() => draft.lines.map((line) => Boolean(line.unavailable)));
   const [leadTime, setLeadTime] = useState(draft.leadTimeDays ? String(draft.leadTimeDays) : '');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const currency = draft.lines[0]?.currency ?? 'ARS';
+  const canSendHere = draft.lines.length > 0 && draft.lines.every((line) => line.requestItemId);
+
+  async function send() {
+    if (state !== 'idle') return;
+    setError(null);
+    const lead = leadTime.trim() ? Number(leadTime.replace(',', '.')) : undefined;
+    if (lead !== undefined && (!Number.isFinite(lead) || lead < 0)) {
+      setError('El plazo tiene que ser un número de días.');
+      return;
+    }
+    const items = draft.lines
+      .map((line, index) => {
+        const price = parsePrice(prices[index] ?? '');
+        if (unavailable[index]) return { requestItemId: line.requestItemId!, availability: 'UNAVAILABLE' as const };
+        if (Number.isFinite(price) && price > 0) return { requestItemId: line.requestItemId!, availability: 'QUOTED' as const, unitPrice: price };
+        return null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    if (!items.length) {
+      setError('Poné el precio de al menos un producto, o marcalo como que no lo tenés.');
+      return;
+    }
+    setState('sending');
+    try {
+      await atarApi.createQuote(
+        draft.requestId,
+        { currency, leadTimeDays: lead !== undefined ? Math.round(lead) : undefined, technicalComment: draft.notes?.trim() || undefined, items },
+        token,
+      );
+      setState('sent');
+      onSent(draft.requestId, draft.buyerCompanyName);
+    } catch (caught) {
+      setState('idle');
+      setError(caught instanceof Error && caught.message ? caught.message : 'No se pudo mandar la cotización. Probá de nuevo.');
+    }
+  }
   return (
     <div className={`${cardBox} p-4`}>
       <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-indigo-600">Borrador de cotización</p>
@@ -830,16 +956,30 @@ function QuoteDraftCard({ draft }: { draft: SellerQuoteDraftRecord }) {
               <span className="block truncate text-[14px] font-semibold text-slate-900">{line.product}</span>
               <span className="block text-[12.5px] text-slate-500">{line.quantity}</span>
             </span>
-            <label className="flex items-center gap-2 text-[12.5px] text-slate-600">
-              Precio unitario
-              <input
-                className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
-                inputMode="decimal"
-                onChange={(event) => setPrices((current) => current.map((value, i) => (i === index ? event.target.value : value)))}
-                placeholder={line.currency}
-                value={prices[index] ?? ''}
-              />
-            </label>
+            {unavailable[index] ? (
+              <span className="rounded-full bg-slate-200 px-2.5 py-1 text-[12px] font-semibold text-slate-600">No lo tenemos</span>
+            ) : (
+              <label className="flex items-center gap-2 text-[12.5px] text-slate-600">
+                Precio unitario
+                <input
+                  className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
+                  disabled={state !== 'idle'}
+                  inputMode="decimal"
+                  onChange={(event) => setPrices((current) => current.map((value, i) => (i === index ? event.target.value : value)))}
+                  placeholder={line.currency}
+                  value={prices[index] ?? ''}
+                />
+              </label>
+            )}
+            {canSendHere && state === 'idle' ? (
+              <button
+                className="text-[12px] font-semibold text-slate-500 underline-offset-2 hover:underline"
+                onClick={() => setUnavailable((current) => current.map((value, i) => (i === index ? !value : value)))}
+                type="button"
+              >
+                {unavailable[index] ? 'Sí lo tenemos' : 'No lo tenemos'}
+              </button>
+            ) : null}
           </div>
         ))}
       </div>
@@ -849,16 +989,40 @@ function QuoteDraftCard({ draft }: { draft: SellerQuoteDraftRecord }) {
           <input
             className="h-9 w-20 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
             inputMode="numeric"
+            disabled={state !== 'idle'}
             onChange={(event) => setLeadTime(event.target.value)}
             placeholder="días"
             value={leadTime}
           />
           días
         </label>
-        <Link className="inline-flex h-10 items-center rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${draft.requestId}`}>
-          <span className="text-white">Revisar y enviar</span>
-        </Link>
+        {canSendHere ? (
+          <span className="flex flex-wrap items-center gap-2">
+            <Link className="inline-flex h-10 items-center rounded-xl border border-slate-200 px-3.5 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50" href={`${BASE}/solicitudes/${draft.requestId}`}>
+              Ver solicitud
+            </Link>
+            {state === 'sent' ? (
+              <span className="inline-flex h-10 items-center rounded-xl bg-emerald-50 px-4 text-[14px] font-semibold text-emerald-700">Cotización enviada</span>
+            ) : (
+              <button
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                disabled={state === 'sending'}
+                onClick={() => void send()}
+                type="button"
+              >
+                <Icon className="h-4 w-4" name="send" />
+                {state === 'sending' ? 'Enviando…' : draft.alreadyQuoted ? 'Actualizar cotización' : 'Enviar cotización'}
+              </button>
+            )}
+          </span>
+        ) : (
+          <Link className="inline-flex h-10 items-center rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${draft.requestId}`}>
+            <span className="text-white">Revisar y enviar</span>
+          </Link>
+        )}
       </div>
+      {draft.notes ? <p className="mt-2 text-[12.5px] text-slate-500">Condiciones: {draft.notes}</p> : null}
+      {error ? <p className="mt-2 text-[12.5px] font-medium text-rose-600">{error}</p> : null}
     </div>
   );
 }
