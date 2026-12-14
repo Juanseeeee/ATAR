@@ -783,7 +783,7 @@ export type AdvisorRankRecord = {
 };
 
 export type AdvisorTurnRecord = {
-  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'contact_supplier' | 'set_location' | 'other';
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'award_quote' | 'contact_supplier' | 'set_location' | 'other';
   reply: string;
   lines: AdvisorLineView[];
   /** Todos los renglones tienen los datos que el vendedor necesita. */
@@ -805,6 +805,31 @@ export type AdvisorTurnRecord = {
   message?: string;
   contact: AdvisorContactRecord | null;
   supplierMatches: Array<{ id: string; name: string; city: string | null; sellers: string[] }> | null;
+  /** "¿Me llegó alguna cotización?": las de un pedido ya enviado. */
+  receivedQuotes?: AdvisorReceivedQuotesRecord | null;
+};
+
+/** Cotizaciones que le llegaron al comprador para un pedido (precio final, con comisiones). */
+export type AdvisorReceivedQuotesRecord = {
+  requestId: string;
+  title: string;
+  requestStatus: string;
+  createdAt: string;
+  invited: number;
+  quotes: Array<{
+    id: string;
+    supplierName: string;
+    status: QuoteRecord['status'];
+    amount: number | null;
+    currency: string;
+    leadTimeDays: number | null;
+    validUntil: string | null;
+    quotedLines: number;
+    totalLines: number;
+  }>;
+  awardable: boolean;
+  /** La que pidió aceptar ("aceptá la de X"): queda marcada. */
+  choiceId: string | null;
 };
 
 /** Vendedor de una empresa con el que el comprador ya trabajó. */
