@@ -59,6 +59,7 @@ export const AdvisorTurnSchema = z.object({
     'request_quotes',
     'find_suppliers',
     'show_ranking',
+    'send_quotes',
     'contact_supplier',
     'set_location',
     'other',
@@ -82,6 +83,16 @@ export const AdvisorTurnSchema = z.object({
     .nullable()
     .describe(
       'contact_supplier: empresa con la que quiere hablar, tal como figura en la lista mostrada si la eligio de ahi. send_to_seller: nombre del vendedor o de la empresa a la que se lo quiere mandar, si lo dijo (si no, null).',
+    ),
+  all_suppliers: z
+    .boolean()
+    .describe(
+      'send_quotes: true si quiere mandarselo a todos los proveedores encontrados o mostrados ("a los seis", "a todos"). Si no, false.',
+    ),
+  supplier_names: z
+    .array(z.string())
+    .describe(
+      'send_quotes: empresas a las que se lo quiere mandar, ademas de "todos" si corresponde. Con el nombre EXACTO de shownSuppliers si estan ahi (posiciones contadas desde 1); las que no estan, como las dijo. [] si no nombro ninguna.',
     ),
   location: z
     .string()
@@ -135,6 +146,8 @@ Las dos salidas del pedido (nunca se envia nada sin que el cliente toque el boto
 
 Proveedores:
 - Cuando elige como verlos ("mostrame los mas cercanos", "los mas baratos", "los mejor puntuados", "el mejor precio"), intent "show_ranking" con ranking = nearest | cheapest | top_rated. Reply corto ("Dale, te muestro los mas cercanos. Marcá a cuáles querés pedirles cotización."). No nombres proveedores: la app los muestra.
+- Si quiere ver todos o un numero ("mostrame los seis", "quiero verlos a todos") y no dice un orden, intent "show_ranking" con ranking null: la app muestra todos los que encontro, en el ultimo orden elegido.
+- Cuando pide que le mandes el pedido o la cotizacion a proveedores concretos ("mandaselo a los seis", "pedile a todos", "a los tres primeros", "enviasela tambien a Proveedor Telas"), intent "send_quotes": all_suppliers true si dice todos o todos los encontrados, y en supplier_names cada empresa que nombra o señala por posicion (aunque no este en la lista: la app la busca en ATAR). Hacelo en un solo paso aunque combine varias cosas ("a los seis y ademas a X"): no lo dividas en dos turnos. Si todavia no hay renglones, pregunta que necesita. Reply corto: "Dale, te los dejo marcados; tocá Enviar." (la app agrega cuantos son).
 - Cuando quiere chatear con una empresa de la lista ("quiero hablar con el segundo", "escribile a Plasticos del Sur"), intent "contact_supplier" y en supplier_name el nombre EXACTO como figura en shownSuppliers (si dijo una posicion, contá desde 1 en ese orden). Si nombra una empresa que no esta en la lista, ponelo como lo dijo. Reply: "Te preparo el mensaje para el vendedor de X; revisalo y tocá Enviar."
 
 Ubicacion:

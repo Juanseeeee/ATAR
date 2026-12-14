@@ -36,6 +36,8 @@ import {
   SupplierAdvisorAi,
 } from './supplier-advisor.ai';
 import {
+  listSuppliers,
+  MAX_LISTED_SUPPLIERS,
   Point,
   quoteRequestMessage,
   RankedSupplier,
@@ -44,6 +46,7 @@ import {
   rankSuppliers,
   SupplierCandidate,
   SupplierSearchService,
+  toRanked,
 } from './supplier-search';
 
 export type { OrderLine, ResolvedLocation } from './order-lines';
@@ -241,6 +244,8 @@ export class AdvisorService {
       ranking: null as Ranking | null,
       options: null as RankingOptions | null,
       suppliers: null as RankedSupplier[] | null,
+      /** "Mandáselo a los seis y a X": quedan marcados para enviar con un toque. */
+      preselected: null as string[] | null,
       needsLocation: false,
       noSuppliers: false,
       /** Ficha completa: se ofrecen "Enviar a mi vendedor" y "Pedir cotizaciones". */
@@ -293,12 +298,22 @@ export class AdvisorService {
       };
     }
 
-    const ranking =
-      result.intent === 'show_ranking'
-        ? (result.ranking ?? state.lastRanking)
-        : null;
     const candidates = () => this.search.loadCandidates(buyerCompanyId);
-    if (ranking) {
+    if (result.intent === 'send_quotes') {
+      return {
+        ...base,
+        ...this.quoteTargets(
+          result,
+          lines,
+          await candidates(),
+          location,
+          state,
+        ),
+      };
+    }
+    if (result.intent === 'show_ranking') {
+      // Sin orden elegido ("mostrame los seis"): todos, en el ultimo orden o por relevancia.
+      const ranking = result.ranking ?? state.lastRanking;
       return {
         ...base,
         ...this.ranked(lines, ranking, await candidates(), location),
@@ -333,7 +348,7 @@ export class AdvisorService {
 
   private ranked(
     lines: OrderLine[],
-    ranking: Ranking,
+    ranking: Ranking | null,
     candidates: SupplierCandidate[],
     location: ResolvedLocation | null,
   ) {
@@ -367,31 +382,137 @@ export class AdvisorService {
       };
     }
 
-    const suppliers = rankSuppliers(lines, candidates, ranking, origin);
-    if (suppliers.length === 0) {
-      const missing =
-        ranking === 'cheapest'
-          ? 'cargó precios de referencia para esto'
-          : ranking === 'top_rated'
-            ? 'tiene calificaciones todavía'
-            : 'cargó su ubicación todavía';
-      return {
-        ...result,
-        suppliers,
-        reply: `Encontré ${options.total} ${options.total === 1 ? 'proveedor' : 'proveedores'} de ${orderLabel(lines)}, pero ninguno ${missing}. Probá con otra opción.`,
-      };
-    }
-
+    // Se muestran todos los que venden lo pedido (hasta 10): primero los que
+    // tienen el dato para ese orden y despues el resto.
+    const suppliers = listSuppliers(lines, candidates, ranking, origin);
+    const withData = ranking
+      ? rankSuppliers(lines, candidates, ranking, origin, MAX_LISTED_SUPPLIERS)
+          .length
+      : suppliers.length;
+    const count = suppliers.length;
+    const more =
+      options.total > count
+        ? ` (hay ${options.total}; te muestro los ${count} que mejor encajan)`
+        : '';
+    const missing =
+      ranking === 'cheapest'
+        ? 'cargó precios de referencia para esto'
+        : ranking === 'top_rated'
+          ? 'tiene calificaciones'
+          : 'cargó su ubicación';
     const where =
       ranking === 'nearest' && location ? ` a ${location.label}` : '';
-    const intro =
-      suppliers.length === 1
-        ? `Este es el proveedor ${RANKING_LABEL[ranking].one}${where}`
-        : `Estos son los ${suppliers.length} proveedores ${RANKING_LABEL[ranking].many}${where}`;
+
+    let intro: string;
+    if (!ranking) {
+      intro =
+        count === 1
+          ? `Este es el proveedor que trabaja ${orderLabel(lines)}`
+          : `Estos son los ${count} proveedores que trabajan ${orderLabel(lines)}${more}`;
+    } else if (withData === 0) {
+      intro = `Ninguno ${missing} todavía, así que te muestro ${count === 1 ? 'el proveedor que encontré' : `los ${count} que encontré`}${more}`;
+    } else if (withData < count) {
+      intro = `Estos son los ${count} proveedores${more}: primero ${withData === 1 ? `el ${RANKING_LABEL[ranking].one}` : `los ${withData} ${RANKING_LABEL[ranking].many}`}${where}; el resto no ${missing} todavía`;
+    } else {
+      intro =
+        count === 1
+          ? `Este es el proveedor ${RANKING_LABEL[ranking].one}${where}`
+          : `Estos son los ${count} proveedores ${RANKING_LABEL[ranking].many}${where}${more}`;
+    }
     return {
       ...result,
       suppliers,
-      reply: `${intro}. Tocá Contactar vendedor en el que quieras y te preparo el mensaje con tu pedido.`,
+      reply: `${intro}. Marcá a quiénes pedirles cotización, o decime "a todos" y te los dejo listos.`,
+    };
+  }
+
+  /**
+   * "Mandáselo a los seis y además a Proveedor Telas": arma la lista con los
+   * encontrados y las empresas que nombró (aunque no esten entre los
+   * encontrados) y las deja marcadas. El comprador confirma con un toque.
+   */
+  private quoteTargets(
+    result: AdvisorTurn,
+    lines: OrderLine[],
+    candidates: SupplierCandidate[],
+    location: ResolvedLocation | null,
+    state: State,
+  ) {
+    const origin = this.point(location);
+    const ranking =
+      state.lastRanking === 'nearest' && !origin ? null : state.lastRanking;
+    const options = rankingOptions(lines, candidates, origin);
+    const message = quoteRequestMessage(lines, location?.label ?? null);
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const chosen: RankedSupplier[] = [];
+    const add = (candidate: SupplierCandidate | undefined) => {
+      if (candidate && !chosen.some((s) => s.id === candidate.id)) {
+        chosen.push(toRanked(candidate, lines, origin));
+      }
+    };
+
+    const found = listSuppliers(lines, candidates, ranking, origin);
+    if (result.all_suppliers) {
+      found.forEach((supplier) => add(byId.get(supplier.id)));
+      state.shownSuppliers.forEach((shown) => add(byId.get(shown.id)));
+    }
+    const allCount = chosen.length;
+
+    const notFound: string[] = [];
+    const named: string[] = [];
+    for (const rawName of result.supplier_names) {
+      const name = rawName.trim();
+      if (!name) continue;
+      const shown = rankSupplierMatches(name, state.shownSuppliers)[0];
+      const candidate =
+        (shown && byId.get(shown.id)) ??
+        rankSupplierMatches(name, candidates)[0];
+      if (!candidate) {
+        notFound.push(name);
+        continue;
+      }
+      if (!chosen.some((s) => s.id === candidate.id))
+        named.push(candidate.name);
+      add(candidate);
+    }
+
+    const suppliers = chosen.slice(0, MAX_LISTED_SUPPLIERS);
+    const cut = chosen.length - suppliers.length;
+    const missingText = notFound.length
+      ? ` No encontré a ${notFound.map((n) => `"${n}"`).join(' ni a ')} en ATAR.`
+      : '';
+    const response = {
+      ranking,
+      options,
+      message,
+      location,
+      suppliers,
+      preselected: suppliers.map((s) => s.id),
+      noSuppliers: false,
+    };
+
+    if (suppliers.length === 0) {
+      return {
+        ...response,
+        noSuppliers: options.total === 0,
+        reply:
+          options.total === 0
+            ? `Todavía no hay proveedores en ATAR que ofrezcan ${orderLabel(lines)}.${missingText} Podés publicar una solicitud abierta y te avisamos cuando alguno la responda.`
+            : `¿A cuáles se lo mando?${missingText} Decime "a todos" o el nombre de la empresa.`,
+      };
+    }
+
+    let who: string;
+    if (suppliers.length === 1) who = suppliers[0].name;
+    else if (allCount > 0 && named.length > 0)
+      who = `los ${suppliers.length}: los ${allCount} que encontré y ${named.join(' y ')}`;
+    else who = `los ${suppliers.length} proveedores`;
+    const cutText = cut
+      ? ` Dejé afuera ${cut}: el máximo es ${MAX_LISTED_SUPPLIERS} por pedido.`
+      : '';
+    return {
+      ...response,
+      reply: `Te dejé ${suppliers.length === 1 ? 'marcado' : 'marcados'} a ${who}. Tocá Enviar y a cada vendedor le llega tu pedido en PDF por el chat.${missingText}${cutText}`,
     };
   }
 
