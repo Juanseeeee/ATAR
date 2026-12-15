@@ -16,6 +16,7 @@ import {
 } from '@/lib/atar-api';
 import { buildSellerContext, buildSellerSummary, mockSellerTurn, sellerTurnFromAi, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
 import { SUPPLIER_COUNTERS_REFRESH_EVENT } from '@/lib/dashboard-hooks';
+import { parsePriceInput, priceToInput, saveQuoteHandoff, type AtariaQuoteHandoff } from '@/lib/ataria-quote-handoff';
 import { useWorkspace } from '@/components/auth/workspace-provider';
 import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
@@ -836,13 +837,7 @@ function CardView({
   );
 }
 
-/** "1.100", "1100", "900,50" o "900.5" → número (punto de miles o decimal según cómo venga). */
-function parsePrice(value: string) {
-  const text = value.trim().replace(/[$\s]/g, '');
-  if (text.includes(',')) return Number(text.replace(/\./g, '').replace(',', '.'));
-  if (/^\d{1,3}(\.\d{3})+$/.test(text)) return Number(text.replace(/\./g, ''));
-  return Number(text);
-}
+const parsePrice = parsePriceInput;
 
 /** Respuesta que propone ATARIA: se puede corregir y se manda al chat con un toque. */
 function SuggestedReply({ conversationId, initial, token }: { conversationId: string; initial: string; token: string }) {
@@ -902,13 +897,30 @@ function SuggestedReply({ conversationId, initial, token }: { conversationId: st
  * manda con un toque (o se termina en la solicitud si no tiene renglones).
  */
 function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecord; token: string; onSent: (requestId: string, buyerName: string) => void }) {
-  const [prices, setPrices] = useState<string[]>(() => draft.lines.map((line) => (line.unitPrice ? String(line.unitPrice) : '')));
+  const [prices, setPrices] = useState<string[]>(() => draft.lines.map((line) => (line.unitPrice ? priceToInput(line.unitPrice) : '')));
   const [unavailable, setUnavailable] = useState<boolean[]>(() => draft.lines.map((line) => Boolean(line.unavailable)));
   const [leadTime, setLeadTime] = useState(draft.leadTimeDays ? String(draft.leadTimeDays) : '');
   const [state, setState] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
   const currency = draft.lines[0]?.currency ?? 'ARS';
   const canSendHere = draft.lines.length > 0 && draft.lines.every((line) => line.requestItemId);
+
+  /** "Ver solicitud": el formulario de la solicitud arranca con lo que está acá. */
+  function handOff() {
+    const items: AtariaQuoteHandoff['items'] = {};
+    draft.lines.forEach((line, index) => {
+      if (!line.requestItemId) return;
+      const price = parsePrice(prices[index] ?? '');
+      items[line.requestItemId] = { unitPrice: Number.isFinite(price) && price > 0 ? price : null, unavailable: Boolean(unavailable[index]) };
+    });
+    const lead = Number(leadTime.replace(',', '.'));
+    saveQuoteHandoff(draft.requestId, {
+      currency,
+      leadTimeDays: leadTime.trim() && Number.isFinite(lead) && lead >= 0 ? Math.round(lead) : null,
+      notes: draft.notes?.trim() || null,
+      items,
+    });
+  }
 
   async function send() {
     if (state !== 'idle') return;
@@ -960,7 +972,7 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
               <span className="rounded-full bg-slate-200 px-2.5 py-1 text-[12px] font-semibold text-slate-600">No lo tenemos</span>
             ) : (
               <label className="flex items-center gap-2 text-[12.5px] text-slate-600">
-                Precio unitario
+                Precio unitario ({line.currency})
                 <input
                   className="h-9 w-28 rounded-lg border border-slate-200 bg-white px-2.5 text-[14px] text-slate-900 outline-none focus:border-indigo-500"
                   disabled={state !== 'idle'}
@@ -998,7 +1010,7 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
         </label>
         {canSendHere ? (
           <span className="flex flex-wrap items-center gap-2">
-            <Link className="inline-flex h-10 items-center rounded-xl border border-slate-200 px-3.5 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50" href={`${BASE}/solicitudes/${draft.requestId}`}>
+            <Link className="inline-flex h-10 items-center rounded-xl border border-slate-200 px-3.5 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50" href={`${BASE}/solicitudes/${draft.requestId}`} onClick={state === 'sent' ? undefined : handOff}>
               Ver solicitud
             </Link>
             {state === 'sent' ? (
@@ -1016,7 +1028,7 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
             )}
           </span>
         ) : (
-          <Link className="inline-flex h-10 items-center rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${draft.requestId}`}>
+          <Link className="inline-flex h-10 items-center rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold hover:bg-indigo-700" href={`${BASE}/solicitudes/${draft.requestId}`} onClick={handOff}>
             <span className="text-white">Revisar y enviar</span>
           </Link>
         )}

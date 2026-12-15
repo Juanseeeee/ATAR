@@ -85,6 +85,14 @@ const RANKING_LABEL: Record<Ranking, { one: string; many: string }> = {
   top_rated: { one: 'mejor calificado', many: 'mejor calificados' },
 };
 
+/** "los 4 más cercanos" / "el mejor calificado" / "los 2 primeros". */
+function topLabel(count: number, ranking: Ranking | null) {
+  if (!ranking) return count === 1 ? 'el primero' : `los ${count} primeros`;
+  return count === 1
+    ? `el ${RANKING_LABEL[ranking].one}`
+    : `los ${count} ${RANKING_LABEL[ranking].many}`;
+}
+
 /** "tela tubular de 90 cm" o "los 5 productos de tu pedido". */
 function orderLabel(lines: OrderLine[]) {
   return lines.length === 1
@@ -626,8 +634,9 @@ export class AdvisorService {
     state: State,
   ) {
     const origin = this.point(location);
-    const ranking =
-      state.lastRanking === 'nearest' && !origin ? null : state.lastRanking;
+    const wanted = result.ranking ?? state.lastRanking;
+    const noOrigin = wanted === 'nearest' && !origin;
+    const ranking = noOrigin ? null : wanted;
     const options = rankingOptions(lines, candidates, origin);
     const message = quoteRequestMessage(lines, location?.label ?? null);
     const byId = new Map(candidates.map((c) => [c.id, c]));
@@ -638,15 +647,10 @@ export class AdvisorService {
       }
     };
 
-    const found = listSuppliers(lines, candidates, ranking, origin);
-    if (result.all_suppliers) {
-      found.forEach((supplier) => add(byId.get(supplier.id)));
-      state.shownSuppliers.forEach((shown) => add(byId.get(shown.id)));
-    }
-    const allCount = chosen.length;
-
+    // Las empresas que nombro, resueltas antes para no contarlas dos veces
+    // ("a los cuatro mas baratos y a X" son cinco aunque X este entre los cuatro).
     const notFound: string[] = [];
-    const named: string[] = [];
+    const namedCandidates: SupplierCandidate[] = [];
     for (const rawName of result.supplier_names) {
       const name = rawName.trim();
       if (!name) continue;
@@ -654,10 +658,30 @@ export class AdvisorService {
       const candidate =
         (shown && byId.get(shown.id)) ??
         rankSupplierMatches(name, candidates)[0];
-      if (!candidate) {
-        notFound.push(name);
-        continue;
-      }
+      if (!candidate) notFound.push(name);
+      else if (!namedCandidates.some((c) => c.id === candidate.id))
+        namedCandidates.push(candidate);
+    }
+    const namedIds = new Set(namedCandidates.map((c) => c.id));
+
+    const found = listSuppliers(lines, candidates, ranking, origin);
+    if (result.all_suppliers) {
+      found.forEach((supplier) => add(byId.get(supplier.id)));
+      state.shownSuppliers.forEach((shown) => add(byId.get(shown.id)));
+    }
+    // "A los cuatro mas cercanos / con mejor precio": los primeros N en ese orden.
+    const topCount =
+      result.top_count && result.top_count > 0 ? result.top_count : null;
+    if (topCount) {
+      found
+        .filter((supplier) => !namedIds.has(supplier.id))
+        .slice(0, Math.min(topCount, MAX_LISTED_SUPPLIERS))
+        .forEach((supplier) => add(byId.get(supplier.id)));
+    }
+    const allCount = chosen.length;
+
+    const named: string[] = [];
+    for (const candidate of namedCandidates) {
       if (!chosen.some((s) => s.id === candidate.id))
         named.push(candidate.name);
       add(candidate);
@@ -692,14 +716,23 @@ export class AdvisorService {
     let who: string;
     if (suppliers.length === 1) who = suppliers[0].name;
     else if (allCount > 0 && named.length > 0)
-      who = `los ${suppliers.length}: los ${allCount} que encontré y ${named.join(' y ')}`;
+      who = `los ${suppliers.length}: ${topCount ? topLabel(allCount, ranking) : `los ${allCount} que encontré`} y ${named.join(' y ')}`;
+    else if (topCount && named.length === 0) who = topLabel(allCount, ranking);
     else who = `los ${suppliers.length} proveedores`;
     const cutText = cut
       ? ` Dejé afuera ${cut}: el máximo es ${MAX_LISTED_SUPPLIERS} por pedido.`
       : '';
+    const shortText =
+      topCount && allCount < topCount
+        ? ` Solo encontré ${allCount} que ${allCount === 1 ? 'trabaja' : 'trabajan'} lo que pediste.`
+        : '';
+    const originText =
+      topCount && noOrigin
+        ? ' No sé dónde recibís, así que los elegí por cuánto se ajustan al pedido; decime tu localidad y los ordeno por distancia.'
+        : '';
     return {
       ...response,
-      reply: `Te dejé ${suppliers.length === 1 ? 'marcado' : 'marcados'} a ${who}. Tocá Enviar y a cada vendedor le llega tu pedido en PDF por el chat.${missingText}${cutText}`,
+      reply: `Te dejé ${suppliers.length === 1 ? 'marcado' : 'marcados'} a ${who}. Tocá Enviar y a cada vendedor le llega tu pedido en PDF por el chat.${shortText}${originText}${missingText}${cutText}`,
     };
   }
 
