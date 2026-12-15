@@ -76,7 +76,7 @@ export const SellerTurnSchema = z.object({
               .number()
               .nullable()
               .describe(
-                'Precio unitario que dijo, en la unidad del renglon. null si no lo dijo.',
+                'Precio unitario que dijo, en la unidad del renglon, como numero con punto decimal: "0,125" o "cero coma ciento veinticinco" = 0.125; "1.100" o "mil cien" = 1100. Respeta los decimales tal cual. null si no lo dijo.',
               ),
             unavailable: z
               .boolean()

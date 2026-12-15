@@ -16,6 +16,7 @@ import {
   type SupplierProfileRecord,
 } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
+import { clearQuoteHandoff, parsePriceInput, priceToInput, readQuoteHandoff, type AtariaQuoteHandoff } from '@/lib/ataria-quote-handoff';
 import { useSupplierDashboardData } from '@/lib/dashboard-hooks';
 
 function formatCurrency(value: number | null | undefined, currency = 'ARS') {
@@ -26,7 +27,8 @@ function formatCurrency(value: number | null | undefined, currency = 'ARS') {
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -79,23 +81,23 @@ type QuoteDraft = {
   technicalComment: string;
 };
 
-function createDraft(quote?: QuoteRecord | null): QuoteDraft {
+function createDraft(quote?: QuoteRecord | null, handoff?: AtariaQuoteHandoff | null): QuoteDraft {
   const unitPrices: Record<string, string> = {};
   const availabilities: Record<string, QuoteItemAvailability> = {};
   const itemNotes: Record<string, string> = {};
   for (const item of quote?.items ?? []) {
     // El vendedor edita su precio neto; unitPrice es lo que ve el cliente.
     const net = item.netUnitPrice ?? item.unitPrice;
-    unitPrices[item.requestItemId] = net != null ? String(net) : '';
+    unitPrices[item.requestItemId] = net != null ? priceToInput(net) : '';
     availabilities[item.requestItemId] = item.availability ?? 'QUOTED';
     itemNotes[item.requestItemId] = item.note ?? '';
   }
-  return {
+  const result: QuoteDraft = {
     amount:
       typeof quote?.netAmount === 'number'
-        ? String(quote.netAmount)
+        ? priceToInput(quote.netAmount)
         : typeof quote?.amount === 'number'
-          ? String(quote.amount)
+          ? priceToInput(quote.amount)
           : '',
     unitPrices,
     availabilities,
@@ -107,6 +109,29 @@ function createDraft(quote?: QuoteRecord | null): QuoteDraft {
     // El input date espera YYYY-MM-DD.
     validity: quote?.validUntil ? quote.validUntil.slice(0, 10) : '',
     technicalComment: quote?.technicalComment ?? '',
+  };
+  return handoff ? applyHandoff(result, handoff) : result;
+}
+
+/** Lo que el vendedor le dictó a ATARIA pisa la cotización guardada. */
+function applyHandoff(draft: QuoteDraft, handoff: AtariaQuoteHandoff): QuoteDraft {
+  const unitPrices = { ...draft.unitPrices };
+  const availabilities = { ...draft.availabilities };
+  for (const [itemId, item] of Object.entries(handoff.items)) {
+    if (item.unavailable) {
+      availabilities[itemId] = 'UNAVAILABLE';
+    } else {
+      if (availabilities[itemId] === 'UNAVAILABLE') availabilities[itemId] = 'QUOTED';
+      if (item.unitPrice != null) unitPrices[itemId] = priceToInput(item.unitPrice);
+    }
+  }
+  return {
+    ...draft,
+    unitPrices,
+    availabilities,
+    currency: handoff.currency || draft.currency,
+    leadTimeDays: handoff.leadTimeDays != null ? String(handoff.leadTimeDays) : draft.leadTimeDays,
+    technicalComment: handoff.notes ?? draft.technicalComment,
   };
 }
 
@@ -137,9 +162,12 @@ export default function SupplierRequestDetailPage() {
     return (fromQuote as RequestRecord | undefined) ?? null;
   }, [openRequests, myQuotes, requestId]);
 
+  // Si viene del borrador de ATARIA, el formulario arranca abierto con esos datos.
   useEffect(() => {
-    setDraft(createDraft(existingQuote));
-  }, [existingQuote]);
+    const handoff = requestId ? readQuoteHandoff(requestId) : null;
+    setDraft(createDraft(existingQuote, handoff));
+    if (handoff) setShowQuoteForm(true);
+  }, [existingQuote, requestId]);
 
   const [profile, setProfile] = useState<SupplierProfileRecord | null>(null);
 
@@ -201,7 +229,7 @@ export default function SupplierRequestDetailPage() {
     if (availability === 'UNAVAILABLE') {
       return sum;
     }
-    const price = Number(draft.unitPrices[item.id] ?? '');
+    const price = parsePriceInput(draft.unitPrices[item.id] ?? '');
     const qty = item.quantity ?? 0;
     return Number.isFinite(price) ? sum + price * qty : sum;
   }, 0);
@@ -269,7 +297,7 @@ export default function SupplierRequestDetailPage() {
         const items = requestItems
           .map((item) => {
             const availability = draft.availabilities[item.id] ?? 'QUOTED';
-            const priceNum = Number(draft.unitPrices[item.id] ?? '');
+            const priceNum = parsePriceInput(draft.unitPrices[item.id] ?? '');
             const hasPrice = Number.isFinite(priceNum) && priceNum > 0;
             const note = (draft.itemNotes[item.id] ?? '').trim();
             return { id: item.id, availability, priceNum, hasPrice, note };
@@ -296,7 +324,7 @@ export default function SupplierRequestDetailPage() {
         }
         payload.items = items;
       } else {
-        const amount = draft.amount.trim() ? Number(draft.amount) : undefined;
+        const amount = draft.amount.trim() ? parsePriceInput(draft.amount) : undefined;
         if (amount !== undefined && Number.isNaN(amount)) {
           throw new ApiError('El precio debe ser numérico.', 400);
         }
@@ -304,6 +332,7 @@ export default function SupplierRequestDetailPage() {
       }
 
       await atarApi.createQuote(request.id, payload, session.accessToken);
+      clearQuoteHandoff(request.id);
       await refresh();
       setMessage(existingQuote ? 'Cotización actualizada.' : 'Cotización enviada.');
       setShowQuoteForm(false);
@@ -326,7 +355,7 @@ export default function SupplierRequestDetailPage() {
       ]
     : [];
 
-  const netForBreakdown = requestItems.length > 0 ? quoteTotal : Number(draft.amount || 0);
+  const netForBreakdown = requestItems.length > 0 ? quoteTotal : (parsePriceInput(draft.amount) || 0);
   const formatPct = (value: number) => `${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(value)}%`;
   const money2 = (value: number) =>
     new Intl.NumberFormat('es-AR', { style: 'currency', currency: feeCurrency.length === 3 ? feeCurrency : 'ARS', maximumFractionDigits: 2 }).format(value);
@@ -388,7 +417,7 @@ export default function SupplierRequestDetailPage() {
 
             {requestItems.map((item) => {
               const availability = draft.availabilities[item.id] ?? 'QUOTED';
-              const price = Number(draft.unitPrices[item.id] ?? '');
+              const price = parsePriceInput(draft.unitPrices[item.id] ?? '');
               const subtotal =
                 availability !== 'UNAVAILABLE' && Number.isFinite(price) && item.quantity
                   ? price * item.quantity

@@ -346,6 +346,7 @@ describe('AdvisorService', () => {
       ranking: null,
       supplier_name: null,
       all_suppliers: false,
+      top_count: null,
       supplier_names: [],
       request_hint: null,
       pick: null,
@@ -627,6 +628,46 @@ describe('AdvisorService', () => {
       'los 5: los 4 que encontré y Proveedor telas',
     );
     expect(result.reply).toContain('No encontré a "Empresa Inexistente"');
+  });
+
+  it('"a los 2 mejor calificados y a Proveedor Telas" marca los tres', async () => {
+    const { service } = build(
+      aiTurn({
+        intent: 'send_quotes',
+        ranking: 'top_rated',
+        top_count: 2,
+        supplier_names: ['proveedor telas'],
+      }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.preselected).toEqual(['mdp', 'ros', 'telas']);
+    expect(result.reply).toContain(
+      'los 3: los 2 mejor calificados y Proveedor telas',
+    );
+  });
+
+  it('si la empresa nombrada ya esta entre los N, suma el siguiente', async () => {
+    const { service } = build(
+      aiTurn({
+        intent: 'send_quotes',
+        ranking: 'top_rated',
+        top_count: 2,
+        supplier_names: ['Proveedor mdp'],
+      }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.preselected).toHaveLength(3);
+    expect(result.preselected?.[0]).toBe('ros');
+    expect(result.preselected).toContain('mdp');
+  });
+
+  it('"a los 3 mas baratos" sin nombrar empresas', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'send_quotes', ranking: 'cheapest', top_count: 3 }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.preselected).toHaveLength(3);
+    expect(result.reply).toContain('los 3 con mejor precio de referencia');
   });
 
   it('"mandaselo al segundo" marca solo esa empresa de la lista mostrada', async () => {

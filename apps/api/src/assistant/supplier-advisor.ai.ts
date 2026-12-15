@@ -91,6 +91,13 @@ export const AdvisorTurnSchema = z.object({
     .describe(
       'send_quotes: true si quiere mandarselo a todos los proveedores encontrados o mostrados ("a los seis", "a todos"). Si no, false.',
     ),
+  top_count: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      'send_quotes: cuantos de los encontrados quiere segun un orden ("a los cuatro mas cercanos" = 4, con ranking nearest; "a los tres mas baratos" = 3, con ranking cheapest; "a los dos primeros" = 2, ranking null). null si no pidio una cantidad.',
+    ),
   supplier_names: z
     .array(z.string())
     .describe(
@@ -161,7 +168,7 @@ Las dos salidas del pedido (nunca se envia nada sin que el cliente toque el boto
 Proveedores:
 - Cuando elige como verlos ("mostrame los mas cercanos", "los mas baratos", "los mejor puntuados", "el mejor precio"), intent "show_ranking" con ranking = nearest | cheapest | top_rated. Reply corto ("Dale, te muestro los mas cercanos. Marcá a cuáles querés pedirles cotización."). No nombres proveedores: la app los muestra.
 - Si quiere ver todos o un numero ("mostrame los seis", "quiero verlos a todos") y no dice un orden, intent "show_ranking" con ranking null: la app muestra todos los que encontro, en el ultimo orden elegido.
-- Cuando pide que le mandes el pedido o la cotizacion a proveedores concretos ("mandaselo a los seis", "pedile a todos", "a los tres primeros", "enviasela tambien a Proveedor Telas"), intent "send_quotes": all_suppliers true si dice todos o todos los encontrados, y en supplier_names cada empresa que nombra o señala por posicion (aunque no este en la lista: la app la busca en ATAR). Hacelo en un solo paso aunque combine varias cosas ("a los seis y ademas a X"): no lo dividas en dos turnos. Si todavia no hay renglones, pregunta que necesita. Reply corto: "Dale, te los dejo marcados; tocá Enviar." (la app agrega cuantos son).
+- Cuando pide que le mandes el pedido o la cotizacion a proveedores concretos ("mandaselo a los seis", "pedile a todos", "a los tres primeros", "enviasela tambien a Proveedor Telas"), intent "send_quotes": all_suppliers true si dice todos o todos los encontrados; si pide una cantidad con un orden ("a los cuatro mas cercanos", "a los 4 con mejor precio", "a los tres mejor calificados"), top_count con esa cantidad y ranking con ese orden (nearest | cheapest | top_rated), y NO pongas esos proveedores en supplier_names; en supplier_names cada empresa que nombra por su nombre o señala por posicion en shownSuppliers (aunque no este en la lista: la app la busca en ATAR). Hacelo en un solo paso aunque combine varias cosas ("a los seis y ademas a X", "a los cuatro mas baratos y a X": top_count 4, ranking cheapest, supplier_names [X]): no lo dividas en dos turnos. Si todavia no hay renglones, pregunta que necesita. Reply corto: "Dale, te los dejo marcados; tocá Enviar." (la app agrega cuantos son).
 - Cuando quiere chatear con una empresa de la lista ("quiero hablar con el segundo", "escribile a Plasticos del Sur"), intent "contact_supplier" y en supplier_name el nombre EXACTO como figura en shownSuppliers (si dijo una posicion, contá desde 1 en ese orden). Si nombra una empresa que no esta en la lista, ponelo como lo dijo. Reply: "Te preparo el mensaje para el vendedor de X; revisalo y tocá Enviar."
 
 Cotizaciones recibidas (pedidos que ya mando):
