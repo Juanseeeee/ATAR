@@ -1,17 +1,22 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ApiError,
   atarApi,
   type ConversationRecord,
   type QuoteRecord,
+  type ReferencePriceRecord,
+  type RepresentationRequestRecord,
   type RequestRecord,
+  type TeamMemberRecord,
   type SellerAdvisorCardRecord,
   type SellerAdvisorTurnRecord,
   type SellerCommissionsResponse,
   type SellerDailySummaryRecord,
+  type SellerOrderUpdateRecord,
   type SellerQuoteDraftRecord,
 } from '@/lib/atar-api';
 import { buildSellerContext, buildSellerSummary, mockSellerTurn, sellerTurnFromAi, summarySpeech, type SellerData } from '@/lib/seller-advisor-mock';
@@ -21,6 +26,7 @@ import { useWorkspace } from '@/components/auth/workspace-provider';
 import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
 import { useVoiceIO } from './use-voice-io';
+import { AssignCard, DocumentCard, FollowUpCard, InviteCard, NoteCard, PayCommissionsCard, PriceUpdateCard, RepresentationCard } from './seller-action-cards';
 
 /**
  * Inicio del vendedor y del proveedor: ATARIA como asistente de ventas.
@@ -135,15 +141,19 @@ export default function SellerAdvisor({
   firstName,
   openRequests,
   myQuotes,
+  atariaPrompt = '',
 }: {
   token: string;
   userId: string;
   firstName: string;
   openRequests: RequestRecord[];
   myQuotes: QuoteRecord[];
+  /** Llegó desde un aviso ("Resolver con ATARIA"): se lo pide al abrir. */
+  atariaPrompt?: string;
 }) {
+  const router = useRouter();
   // Verde para el vendedor, violeta para la empresa (como el resto del panel).
-  const { isSeller } = useWorkspace();
+  const { isSeller, isManager } = useWorkspace();
   const tone: AtariaTone = isSeller ? 'green' : 'violet';
   const narrow = useNarrowScreen();
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
@@ -164,12 +174,44 @@ export default function SellerAdvisor({
 
   // Solicitudes cotizadas desde ATARIA en esta sesión (hasta que se recarguen los datos).
   const [sentRequestIds, setSentRequestIds] = useState<string[]>([]);
-  const data: SellerData = { openRequests, myQuotes, conversations, commissions, sentRequestIds };
+  // Para las acciones del dueño (asignar, alta de vendedores, representación) y los precios.
+  const [team, setTeam] = useState<TeamMemberRecord[] | null>(null);
+  const [prices, setPrices] = useState<ReferencePriceRecord[] | null>(null);
+  const [representation, setRepresentation] = useState<RepresentationRequestRecord[] | null>(null);
+  const data: SellerData = { openRequests, myQuotes, conversations, commissions, sentRequestIds, isManager, team, prices, representation };
   const dataRef = useRef(data);
   useEffect(() => {
-    dataRef.current = { openRequests, myQuotes, conversations, commissions, sentRequestIds };
+    dataRef.current = { openRequests, myQuotes, conversations, commissions, sentRequestIds, isManager, team, prices, representation };
     entriesRef.current = entries;
   });
+
+  // Listos los datos extra: recién ahí se resuelve un pedido que vino de un aviso.
+  const [extrasReady, setExtrasReady] = useState(false);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const loads: Promise<unknown>[] = [
+      atarApi.listReferencePrices(token).then((value) => {
+        if (!cancelled) setPrices(value);
+      }),
+    ];
+    if (isManager) {
+      loads.push(
+        atarApi.getSupplierTeam(token).then((value) => {
+          if (!cancelled) setTeam(value);
+        }),
+        atarApi.getCompanyRepresentation(token).then((value) => {
+          if (!cancelled) setRepresentation(value.incoming.filter((item) => item.status === 'PENDING'));
+        }),
+      );
+    }
+    void Promise.allSettled(loads).then(() => {
+      if (!cancelled) setExtrasReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, isManager]);
 
   // Chats del vendedor (mensajes sin leer y respuestas sugeridas).
   useEffect(() => {
@@ -237,6 +279,17 @@ export default function SellerAdvisor({
 
   const append = useCallback((...next: Entry[]) => setEntries((current) => [...current, ...next]), []);
 
+  const handledPromptRef = useRef('');
+  useEffect(() => {
+    if (!token || !extrasReady || !atariaPrompt || handledPromptRef.current === atariaPrompt) return;
+    handledPromptRef.current = atariaPrompt;
+    router.replace('/dashboard/proveedor', { scroll: false });
+    const timer = window.setTimeout(() => void sendTurn(atariaPrompt), 0);
+    return () => window.clearTimeout(timer);
+    // sendTurn usa refs: no hace falta como dependencia.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, extrasReady, atariaPrompt, router]);
+
   const voice = useVoiceIO({
     token,
     onError: (message) => {
@@ -294,6 +347,8 @@ export default function SellerAdvisor({
                 .slice(-40)
                 .map((entry) => ({ role: entry.role, text: entry.text })),
               context,
+              // Para preguntas puntuales el servidor lee la solicitud o la cotización (con sus permisos).
+              refIds: { ...refs.requests, ...refs.quotes },
             },
             token,
           );
@@ -315,14 +370,35 @@ export default function SellerAdvisor({
   }
 
   /** Cotización mandada desde la tarjeta: ATARIA lo confirma y la saca de pendientes. */
-  function quoteSent(requestId: string, buyerName: string) {
+  function quoteSent(requestId: string, buyerName: string, updated = false) {
     setSentRequestIds((current) => (current.includes(requestId) ? current : [...current, requestId]));
     window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+    if (updated) {
+      const done = `Listo, actualicé la cotización de ${buyerName}. Le llega el aviso con los cambios.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: done });
+      void voice.speak(done);
+      return;
+    }
     const left = dataRef.current.openRequests.filter(
       (request) => request.id !== requestId && !dataRef.current.myQuotes.some((quote) => quote.requestId === request.id) && !(dataRef.current.sentRequestIds ?? []).includes(request.id),
     ).length;
     const reply = `Listo, le mandé la cotización a ${buyerName}. Te aviso cuando responda.${left ? ` Te ${left === 1 ? 'queda 1 solicitud' : `quedan ${left} solicitudes`} sin cotizar.` : ' Ya no te quedan solicitudes sin cotizar.'}`;
     append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, ...(left ? [{ id: newId(), kind: 'suggestions' as const, items: ['¿Qué solicitudes tengo sin cotizar?'] }] : []));
+    void voice.speak(reply);
+  }
+
+  /** Acción confirmada en una tarjeta: ATARIA lo dice. */
+  function say(reply: string) {
+    window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+    append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+    void voice.speak(reply);
+  }
+
+  /** Pedido avanzado desde la tarjeta: ATARIA lo confirma (al cliente le llega el aviso). */
+  function orderUpdated(buyerName: string, label: string) {
+    window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+    const reply = `Listo, el pedido de ${buyerName} quedó ${label}. Ya le avisé al cliente.`;
+    append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
     void voice.speak(reply);
   }
 
@@ -476,7 +552,7 @@ export default function SellerAdvisor({
                   ) : null
                 ) : (
                   <div className="pl-0 sm:pl-[52px]" key={entry.id}>
-                    <CardView card={entry.card} firstName={firstName} onAsk={sendText} onQuoteSent={quoteSent} token={token} />
+                    <CardView card={entry.card} firstName={firstName} onAsk={sendText} onDone={say} onOrderUpdated={orderUpdated} onQuoteSent={quoteSent} token={token} />
                   </div>
                 ),
               )}
@@ -675,13 +751,35 @@ function CardView({
   token,
   onAsk,
   onQuoteSent,
+  onOrderUpdated,
+  onDone,
 }: {
   card: SellerAdvisorCardRecord;
   firstName: string;
   token: string;
   onAsk: (question: string) => void;
-  onQuoteSent: (requestId: string, buyerName: string) => void;
+  onQuoteSent: (requestId: string, buyerName: string, updated: boolean) => void;
+  onOrderUpdated: (buyerName: string, label: string) => void;
+  onDone: (reply: string) => void;
 }) {
+  switch (card.kind) {
+    case 'follow_up':
+      return <FollowUpCard item={card.followUp} onDone={onDone} token={token} />;
+    case 'document':
+      return <DocumentCard document={card.document} />;
+    case 'note':
+      return <NoteCard note={card.note} onDone={onDone} token={token} />;
+    case 'assign':
+      return <AssignCard assign={card.assign} onDone={onDone} token={token} />;
+    case 'pay_commissions':
+      return <PayCommissionsCard onDone={onDone} pay={card.pay} token={token} />;
+    case 'invite':
+      return <InviteCard invite={card.invite} onDone={onDone} token={token} />;
+    case 'representation':
+      return <RepresentationCard onDone={onDone} representation={card.representation} token={token} />;
+    case 'price_update':
+      return <PriceUpdateCard onDone={onDone} token={token} update={card.priceUpdate} />;
+  }
   if (card.kind === 'summary') {
     return <SummaryCard firstName={firstName} firstToday={false} onAsk={onAsk} summary={card.summary} />;
   }
@@ -780,6 +878,9 @@ function CardView({
   }
   if (card.kind === 'quote_draft') {
     return <QuoteDraftCard draft={card.draft} onSent={onQuoteSent} token={token} />;
+  }
+  if (card.kind === 'order_update') {
+    return <OrderUpdateCard onDone={onOrderUpdated} order={card.order} token={token} />;
   }
   if (card.kind === 'commissions') {
     return (
@@ -892,11 +993,79 @@ function SuggestedReply({ conversationId, initial, token }: { conversationId: st
   );
 }
 
+/** Orden ganada lista para avanzar: hace los pasos en orden con un toque. */
+function OrderUpdateCard({ order, token, onDone }: { order: SellerOrderUpdateRecord; token: string; onDone: (buyerName: string, label: string) => void }) {
+  const [state, setState] = useState<'idle' | 'sending' | 'done'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [doneSteps, setDoneSteps] = useState(0);
+  const target = ORDER_STEP_LABEL[order.steps[order.steps.length - 1]];
+  async function confirm() {
+    if (state !== 'idle') return;
+    setState('sending');
+    setError(null);
+    let done = doneSteps;
+    try {
+      for (const action of order.steps.slice(done)) {
+        await atarApi.updateFulfillment(order.requestId, { action }, token);
+        done += 1;
+        setDoneSteps(done);
+      }
+      setState('done');
+      onDone(order.buyerCompanyName, target);
+    } catch (caught) {
+      setState('idle');
+      setError(caught instanceof Error && caught.message ? caught.message : 'No pude actualizar el pedido. Probá de nuevo.');
+    }
+  }
+  return (
+    <div className={`${cardBox} p-4`}>
+      <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-indigo-600">Actualizar pedido</p>
+      <p className="mt-1 break-words text-[16px] font-bold text-slate-950">{order.title}</p>
+      <p className="text-[13px] text-slate-500">Para {order.buyerCompanyName}</p>
+      <ol className="mt-3 space-y-1.5">
+        {order.steps.map((action, index) => (
+          <li className="flex items-center gap-2 text-[13.5px] text-slate-700" key={action}>
+            <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${index < doneSteps ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500'}`}>
+              {index < doneSteps ? '✓' : index + 1}
+            </span>
+            Marcar {ORDER_STEP_LABEL[action]}
+          </li>
+        ))}
+      </ol>
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <Link className="inline-flex h-10 items-center rounded-xl border border-slate-200 px-3.5 text-[13.5px] font-semibold text-slate-700 hover:bg-slate-50" href={`${BASE}/solicitudes/${order.requestId}`}>
+          Ver pedido
+        </Link>
+        {state === 'done' ? (
+          <span className="inline-flex h-10 items-center rounded-xl bg-emerald-50 px-4 text-[14px] font-semibold text-emerald-700">Pedido {target}</span>
+        ) : (
+          <button
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-[14px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+            disabled={state === 'sending'}
+            onClick={() => void confirm()}
+            type="button"
+          >
+            {state === 'sending' ? 'Actualizando…' : `Confirmar: ${target}`}
+          </button>
+        )}
+      </div>
+      {error ? <p className="mt-2 text-[12.5px] font-medium text-rose-600">{error}</p> : null}
+    </div>
+  );
+}
+
+const ORDER_STEP_LABEL: Record<SellerOrderUpdateRecord['steps'][number], string> = {
+  CONFIRM_ORDER: 'confirmado',
+  START_PRODUCTION: 'en producción',
+  MARK_DISPATCHED: 'despachado',
+  MARK_DELIVERED: 'entregado',
+};
+
 /**
  * Borrador de cotización con lo que dictó el vendedor: se corrige acá y se
  * manda con un toque (o se termina en la solicitud si no tiene renglones).
  */
-function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecord; token: string; onSent: (requestId: string, buyerName: string) => void }) {
+function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecord; token: string; onSent: (requestId: string, buyerName: string, updated: boolean) => void }) {
   const [prices, setPrices] = useState<string[]>(() => draft.lines.map((line) => (line.unitPrice ? priceToInput(line.unitPrice) : '')));
   const [unavailable, setUnavailable] = useState<boolean[]>(() => draft.lines.map((line) => Boolean(line.unavailable)));
   const [leadTime, setLeadTime] = useState(draft.leadTimeDays ? String(draft.leadTimeDays) : '');
@@ -933,8 +1102,11 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
     const items = draft.lines
       .map((line, index) => {
         const price = parsePrice(prices[index] ?? '');
-        if (unavailable[index]) return { requestItemId: line.requestItemId!, availability: 'UNAVAILABLE' as const };
-        if (Number.isFinite(price) && price > 0) return { requestItemId: line.requestItemId!, availability: 'QUOTED' as const, unitPrice: price };
+        const note = line.note?.trim() || undefined;
+        if (unavailable[index]) return { requestItemId: line.requestItemId!, availability: 'UNAVAILABLE' as const, note };
+        // Una alternativa que ya había ofrecido sigue siéndolo (con su nota).
+        if (Number.isFinite(price) && price > 0)
+          return { requestItemId: line.requestItemId!, availability: line.alternative ? ('ALTERNATIVE' as const) : ('QUOTED' as const), unitPrice: price, note };
         return null;
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
@@ -946,11 +1118,20 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
     try {
       await atarApi.createQuote(
         draft.requestId,
-        { currency, leadTimeDays: lead !== undefined ? Math.round(lead) : undefined, technicalComment: draft.notes?.trim() || undefined, items },
+        {
+          currency,
+          leadTimeDays: lead !== undefined ? Math.round(lead) : undefined,
+          technicalComment: draft.notes?.trim() || undefined,
+          // Al actualizar, el servidor reemplaza todo: se reenvían las condiciones que tenía.
+          paymentTerms: draft.paymentTerms?.trim() || undefined,
+          validUntil: draft.validUntil || undefined,
+          minimumOrder: draft.minimumOrder ?? undefined,
+          items,
+        },
         token,
       );
       setState('sent');
-      onSent(draft.requestId, draft.buyerCompanyName);
+      onSent(draft.requestId, draft.buyerCompanyName, Boolean(draft.alreadyQuoted));
     } catch (caught) {
       setState('idle');
       setError(caught instanceof Error && caught.message ? caught.message : 'No se pudo mandar la cotización. Probá de nuevo.');
@@ -958,7 +1139,7 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
   }
   return (
     <div className={`${cardBox} p-4`}>
-      <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-indigo-600">Borrador de cotización</p>
+      <p className="text-[12px] font-bold uppercase tracking-[0.12em] text-indigo-600">{draft.changes ? 'Modificar cotización enviada' : 'Borrador de cotización'}</p>
       <p className="mt-1 text-[16px] font-bold text-slate-950">{draft.title}</p>
       <p className="text-[13px] text-slate-500">Para {draft.buyerCompanyName}</p>
       <div className="mt-3 space-y-2">
@@ -1033,7 +1214,21 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
           </Link>
         )}
       </div>
-      {draft.notes ? <p className="mt-2 text-[12.5px] text-slate-500">Condiciones: {draft.notes}</p> : null}
+      {draft.changes?.length ? (
+        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800">Cambia: {draft.changes.join(' · ')}</p>
+      ) : null}
+      {[
+        draft.paymentTerms ? `Pago: ${draft.paymentTerms}` : null,
+        draft.validUntil ? `Vale hasta el ${shortDate(draft.validUntil)}` : null,
+        draft.minimumOrder ? `Pedido mínimo: ${draft.minimumOrder.toLocaleString('es-AR')}` : null,
+        draft.notes ? `Comentario: ${draft.notes}` : null,
+      ]
+        .filter(Boolean)
+        .map((text) => (
+          <p className="mt-1.5 text-[12.5px] text-slate-500" key={text}>
+            {text}
+          </p>
+        ))}
       {error ? <p className="mt-2 text-[12.5px] font-medium text-rose-600">{error}</p> : null}
     </div>
   );

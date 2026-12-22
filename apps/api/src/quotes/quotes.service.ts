@@ -17,6 +17,7 @@ import { BillingService } from '../billing/billing.service';
 import { feeBreakdown, grossUnitPrice } from '../billing/fees';
 import { resolveCompanyId, resolveOptionalCompanyId, resolveSupplierWorkspace } from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { TraceService } from '../operations/trace.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from '../requests/assignments.service';
 import { CreateQuoteDto } from './dto/create-quote.dto';
@@ -28,6 +29,7 @@ export class QuotesService {
     private readonly notificationsService: NotificationsService,
     private readonly assignmentsService: AssignmentsService,
     private readonly billingService: BillingService,
+    private readonly trace: TraceService,
   ) {}
 
   async create(user: AuthUser, requestId: string, dto: CreateQuoteDto, activeCompanyId?: string) {
@@ -229,6 +231,8 @@ export class QuotesService {
 
       await this.recordQuoteRevision(updatedQuote);
 
+      // Correlativo del presupuesto (ATAR-...-P01) para la trazabilidad.
+      await this.trace.ensureQuietly(requestId);
       return updatedQuote;
     }
 
@@ -295,6 +299,7 @@ export class QuotesService {
     );
 
     await this.recordQuoteRevision(createdQuote);
+    await this.trace.ensureQuietly(requestId);
 
     return createdQuote;
   }

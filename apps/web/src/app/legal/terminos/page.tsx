@@ -158,6 +158,34 @@ const sections: LegalSection[] = [
     ),
   },
   {
+    id: 'trazabilidad',
+    title: 'Trazabilidad de las operaciones',
+    body: (
+      <>
+        <p>
+          Cada consulta recibe un número de operación único (por ejemplo, ATAR-2026-000158) que identifica también a sus
+          cotizaciones, a la orden de compra y a cada entrega. El comprador puede agregar además su propia numeración de orden
+          de compra.
+        </p>
+        <p>
+          El proveedor que acepta una orden de compra a través de ATAR se compromete a: (a) incluir en su factura y en su remito
+          la referencia de la operación y de la orden de compra que le indica la Plataforma; (b) informar en la Plataforma cada
+          despacho, total o parcial; y (c) registrar las facturas y notas de crédito de la operación.
+        </p>
+        <p>
+          El comprador confirma lo que recibe en cada entrega (conforme, con diferencias o rechazado), desde la Plataforma o con
+          el código QR o enlace de recepción, que puede usar cualquier persona que reciba la mercadería en su nombre. La falta
+          de confirmación no se considera recepción conforme: ATAR puede pedir el remito firmado u otra constancia.
+        </p>
+        <p>
+          La comisión de ATAR se calcula sobre lo que el comprador recibió y aceptó en cada entrega, aunque la orden siga abierta.
+          ATAR puede ofrecer al comprador una bonificación sobre las compras recibidas dentro de la Plataforma; su porcentaje y
+          forma de uso se informan en la Plataforma.
+        </p>
+      </>
+    ),
+  },
+  {
     id: 'contenido',
     title: 'Contenido de los usuarios',
     body: (

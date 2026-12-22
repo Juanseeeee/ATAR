@@ -7,6 +7,12 @@ export class UpsertOrderDto {
   @MaxLength(64)
   orderNumber?: string;
 
+  /** Numeracion propia del comprador (la de ATAR no cambia). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  buyerOrderNumber?: string;
+
   @IsOptional()
   @IsISO8601()
   promisedDate?: string;

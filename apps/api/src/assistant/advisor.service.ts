@@ -1,5 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { MembershipRole, QuoteStatus, RequestStatus } from '@prisma/client';
+import {
+  MembershipRole,
+  OrderFulfillmentStatus,
+  QuoteStatus,
+  RequestStatus,
+} from '@prisma/client';
 import * as z from 'zod';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { resolveCompanyId } from '../common/workspace.util';
@@ -11,6 +16,15 @@ import {
   rankSupplierMatches,
 } from './assistant.service';
 import { AdvisorOrdersService, BuyerSeller } from './advisor-orders.service';
+import {
+  BuyerActionsService,
+  DocumentProposal,
+  RatingProposal,
+  RequestEditProposal,
+} from './buyer-actions.service';
+import { RecordsAnswerAi } from './records-answer.ai';
+import { requestFacts } from './records-facts';
+import type { AssistantHistoryMessage } from './request-assistant.ai';
 import { AdvisorOptionsDto } from './dto/advisor-orders.dto';
 import { AdvisorRankDto, AssistantTurnDto } from './dto/assistant.dto';
 import {
@@ -115,6 +129,8 @@ export class AdvisorService {
     private readonly search: SupplierSearchService,
     private readonly locations: LocationsService,
     private readonly orders: AdvisorOrdersService,
+    private readonly records: RecordsAnswerAi,
+    private readonly actions: BuyerActionsService,
   ) {}
 
   async turn(user: AuthUser, dto: AssistantTurnDto, activeCompanyId?: string) {
@@ -164,7 +180,16 @@ export class AdvisorService {
     // Si Claude no devolvio renglones pero ya habia, se conservan (un "hola"
     // en medio de la charla no borra el pedido).
     const aiLines = normalizeLines(result.lines, catalog);
-    const lines = aiLines.length ? aiLines : state.lines;
+    // "Repetí el pedido de bolsas": los renglones salen del pedido anterior.
+    const repeated =
+      result.intent === 'repeat_order'
+        ? await this.actions.previousOrder(result, buyerCompanyId)
+        : null;
+    const lines = repeated
+      ? repeated.lines
+      : aiLines.length
+        ? aiLines
+        : state.lines;
     if (result.location?.trim()) {
       const locality = this.locations.resolve(result.location);
       if (locality)
@@ -178,6 +203,10 @@ export class AdvisorService {
       location,
       state,
       buyerCompanyId,
+      history: dto.messages,
+      user,
+      activeCompanyId,
+      repeated,
     });
   }
 
@@ -237,6 +266,10 @@ export class AdvisorService {
     location: ResolvedLocation | null;
     state: State;
     buyerCompanyId: string;
+    history: AssistantHistoryMessage[];
+    user: AuthUser;
+    activeCompanyId?: string;
+    repeated: Awaited<ReturnType<BuyerActionsService['previousOrder']>>;
   }) {
     const { result, lines, catalog, location, state, buyerCompanyId } = params;
     const views = lines.map((line) => lineView(line, catalog));
@@ -271,13 +304,115 @@ export class AdvisorService {
         | null,
       /** "¿Me llegó alguna cotización?": las de un pedido ya enviado. */
       receivedQuotes: null as ReceivedQuotes | null,
+      /** "Cancelá la solicitud" / "ya me llegó": queda listo para confirmar con un toque. */
+      requestAction: null as RequestAction | null,
+      /** "Calificá a X con 5": la calificación lista para publicar. */
+      rating: null as RatingProposal | null,
+      /** "Cambiá la cantidad a 40.000": el cambio listo para guardar. */
+      requestEdit: null as RequestEditProposal | null,
+      /** "Mandame la orden de compra": el PDF para abrir. */
+      document: null as DocumentProposal | null,
     };
 
-    if (result.intent === 'check_quotes' || result.intent === 'award_quote') {
+    if (result.intent === 'summary') {
+      const summary = await this.actions.summary(
+        buyerCompanyId,
+        params.user.userId,
+      );
+      // Si hay cotizaciones para elegir, se muestran abajo.
+      const found = summary.requestHint
+        ? await this.receivedQuotes(
+            {
+              ...result,
+              intent: 'check_quotes',
+              request_hint: summary.requestHint,
+            },
+            buyerCompanyId,
+          ).catch(() => null)
+        : null;
       return {
         ...base,
-        ...(await this.receivedQuotes(result, buyerCompanyId)),
+        receivedQuotes: found?.receivedQuotes ?? null,
+        reply: summary.reply,
       };
+    }
+    if (result.intent === 'repeat_order') {
+      const repeated = params.repeated;
+      if (!repeated) {
+        return {
+          ...base,
+          reply:
+            'No encontré un pedido anterior para repetir. Contame qué necesitás y te lo armo.',
+        };
+      }
+      const when = new Intl.DateTimeFormat('es-AR', {
+        day: 'numeric',
+        month: 'long',
+        timeZone: 'America/Argentina/Buenos_Aires',
+      }).format(repeated.createdAt);
+      const count =
+        lines.length === 1
+          ? 'el mismo producto'
+          : `los mismos ${lines.length} productos`;
+      const before = repeated.supplierName
+        ? ` Esa vez se lo compraste a ${repeated.supplierName}.`
+        : '';
+      return {
+        ...base,
+        offerExits: ready,
+        reply: `Te armé ${count} del pedido del ${when}, «${repeated.title}».${before} Si querés cambiar algo, decímelo; si no, ¿se lo mando a tu vendedor o pedimos cotizaciones?`,
+      };
+    }
+    if (result.intent === 'rate_supplier') {
+      return {
+        ...base,
+        ...(await this.actions.rating(
+          result,
+          params.user,
+          buyerCompanyId,
+          params.activeCompanyId,
+        )),
+      };
+    }
+    if (result.intent === 'edit_request') {
+      return {
+        ...base,
+        ...(await this.actions.requestEdit(result, buyerCompanyId)),
+      };
+    }
+    if (result.intent === 'get_document') {
+      return {
+        ...base,
+        ...(await this.actions.document(result, buyerCompanyId)),
+      };
+    }
+
+    if (
+      result.intent === 'cancel_request' ||
+      result.intent === 'confirm_receipt'
+    ) {
+      return {
+        ...base,
+        ...(await this.requestAction(result, buyerCompanyId)),
+      };
+    }
+
+    if (
+      result.intent === 'check_quotes' ||
+      result.intent === 'award_quote' ||
+      result.intent === 'ask_about_request'
+    ) {
+      const found = await this.receivedQuotes(result, buyerCompanyId);
+      if (result.intent === 'ask_about_request' && found.receivedQuotes) {
+        // Si Claude no puede responder, queda el resumen de siempre.
+        const answer = await this.answerAbout(
+          found.receivedQuotes.requestId,
+          buyerCompanyId,
+          params.history,
+        ).catch(() => null);
+        return { ...base, ...found, reply: answer || found.reply };
+      }
+      return { ...base, ...found };
     }
 
     if (result.intent === 'contact_supplier') {
@@ -379,6 +514,7 @@ export class AdvisorService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         status: true,
         createdAt: true,
         items: { select: { productName: true } },
@@ -421,7 +557,7 @@ export class AdvisorService {
           hint,
           requests.map((r) => ({
             ...r,
-            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')}`,
+            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${r.traceCode ?? ''}`,
           })),
         )[0]) ||
       requests[0];
@@ -539,6 +675,146 @@ export class AdvisorService {
       receivedQuotes: view,
       reply: `Sí, te ${open.length === 1 ? 'llegó' : 'llegaron'} ${count} para ${label}.${best}${partialText} ¿Querés aceptar alguna? Decime cuál o tocá Aceptar.`,
     };
+  }
+
+  /**
+   * "Cancelá la de las telas" / "ya me llegó el pedido": busca la solicitud y,
+   * si la accion se puede hacer, la deja lista para que el comprador la
+   * confirme con un boton (la hace el endpoint de siempre, con sus permisos).
+   */
+  private async requestAction(result: AdvisorTurn, buyerCompanyId: string) {
+    const cancel = result.intent === 'cancel_request';
+    const requests = await this.prisma.request.findMany({
+      where: {
+        buyerCompanyId,
+        status: { not: RequestStatus.CANCELLED },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+      select: {
+        id: true,
+        title: true,
+        traceCode: true,
+        status: true,
+        items: { select: { productName: true } },
+        order: { select: { fulfillmentStatus: true } },
+        awardedQuote: {
+          select: { supplierCompany: { select: { name: true } } },
+        },
+        quotes: {
+          where: { status: QuoteStatus.SUBMITTED },
+          select: { id: true },
+        },
+      },
+    });
+    const can = (r: (typeof requests)[number]) =>
+      cancel
+        ? CANCELLABLE.includes(r.status)
+        : r.status === RequestStatus.ORDER_ISSUED &&
+          (r.order?.fulfillmentStatus === OrderFulfillmentStatus.DELIVERED ||
+            r.order?.fulfillmentStatus === OrderFulfillmentStatus.DISPATCHED);
+    const hint = result.request_hint?.trim();
+    const named = hint
+      ? rankSupplierMatches(
+          hint,
+          requests.map((r) => ({
+            ...r,
+            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${r.traceCode ?? ''}`,
+          })),
+        )[0]
+      : undefined;
+    const doable = requests.filter(can);
+    // Sin nombrarla: la unica posible, o la ultima si hay varias.
+    const request = named ?? (doable.length ? doable[0] : undefined);
+
+    if (!request) {
+      return {
+        reply: cancel
+          ? 'No tenés solicitudes abiertas para cancelar.'
+          : 'No tenés pedidos marcados como entregados para confirmar. Cuando el proveedor lo marque, te aviso.',
+      };
+    }
+    const label = `«${request.title}»`;
+    const supplierName = request.awardedQuote?.supplierCompany.name ?? null;
+    if (!can(request)) {
+      if (cancel) {
+        return {
+          reply:
+            request.status === RequestStatus.COMPLETED
+              ? `${label} ya está cerrada, no se puede cancelar.`
+              : `${label} ya está adjudicada${supplierName ? ` a ${supplierName}` : ''}, así que no se puede cancelar desde acá. Si hay un problema, escribile al proveedor por el chat.`,
+        };
+      }
+      const status = request.order?.fulfillmentStatus;
+      return {
+        reply: !request.order
+          ? `${label} todavía no tiene orden de compra, no hay nada que recibir.`
+          : request.status === RequestStatus.COMPLETED
+            ? `Ya confirmaste la recepción de ${label}.`
+            : `${supplierName ?? 'El proveedor'} todavía no marcó ${label} como entregado${status ? ` (está ${FULFILLMENT_LABEL[status]})` : ''}. Cuando lo marque, confirmás la recepción.`,
+      };
+    }
+
+    const action: RequestAction = {
+      kind: cancel ? 'cancel_request' : 'confirm_receipt',
+      requestId: request.id,
+      title: request.title,
+      supplierName,
+      openQuotes: request.quotes.length,
+    };
+    const others = action.openQuotes
+      ? ` ${action.openQuotes === 1 ? 'La cotización recibida queda rechazada' : `Las ${action.openQuotes} cotizaciones recibidas quedan rechazadas`} y les aviso a los proveedores.`
+      : '';
+    return {
+      requestAction: action,
+      reply: cancel
+        ? `Te dejo lista la cancelación de ${label}.${others} Tocá Cancelar solicitud para confirmar.`
+        : `Te dejo lista la confirmación de que recibiste ${label}${supplierName ? ` de ${supplierName}` : ''}. Tocá Confirmar recepción y el pedido queda cerrado.`,
+    };
+  }
+
+  /** "¿Qué precio por unidad me pasaron?": responde con los datos reales del pedido. */
+  private async answerAbout(
+    requestId: string,
+    buyerCompanyId: string,
+    history: AssistantHistoryMessage[],
+  ) {
+    const request = await this.prisma.request.findFirst({
+      where: { id: requestId, buyerCompanyId },
+      include: {
+        items: { orderBy: { position: 'asc' } },
+        order: {
+          include: {
+            deliveries: {
+              include: { items: true },
+              orderBy: { sequence: 'asc' },
+            },
+          },
+        },
+        quotes: {
+          where: {
+            status: {
+              in: [
+                QuoteStatus.SUBMITTED,
+                QuoteStatus.AWARDED,
+                QuoteStatus.REJECTED,
+              ],
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+          include: { items: true, supplierCompany: { select: { name: true } } },
+        },
+      },
+    });
+    if (!request) return null;
+    return this.records.answer({
+      audience: 'buyer',
+      history,
+      facts: requestFacts(request, request.quotes, 'buyer'),
+      today: new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Argentina/Buenos_Aires',
+      }).format(new Date()),
+    });
   }
 
   private ranked(
@@ -850,6 +1126,31 @@ export type ReceivedQuotes = {
   awardable: boolean;
   /** La que pidio aceptar ("acepta la de X"): queda marcada. */
   choiceId: string | null;
+};
+
+/** Accion sobre una solicitud que el comprador confirma con un boton. */
+export type RequestAction = {
+  kind: 'cancel_request' | 'confirm_receipt';
+  requestId: string;
+  title: string;
+  /** Proveedor adjudicado (confirm_receipt). */
+  supplierName: string | null;
+  /** Cotizaciones que quedan rechazadas si cancela. */
+  openQuotes: number;
+};
+
+const CANCELLABLE: RequestStatus[] = [
+  RequestStatus.DRAFT,
+  RequestStatus.PUBLISHED,
+  RequestStatus.REVIEWING,
+];
+
+const FULFILLMENT_LABEL: Record<OrderFulfillmentStatus, string> = {
+  ISSUED: 'esperando que confirme la orden',
+  CONFIRMED: 'con la orden confirmada',
+  IN_PRODUCTION: 'en producción',
+  DISPATCHED: 'despachado, en camino',
+  DELIVERED: 'entregado',
 };
 
 function money(value: number, currency: string) {

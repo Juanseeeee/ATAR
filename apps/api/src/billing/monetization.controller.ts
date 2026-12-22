@@ -57,6 +57,6 @@ export class MonetizationController {
 
   @Patch('admin/fee-settings')
   updateFeeSettings(@CurrentUser() user: AuthUser, @Body() dto: UpdateFeeSettingsDto) {
-    return this.monetization.updateFeeSettings(user, dto.sellerCommissionPercent);
+    return this.monetization.updateFeeSettings(user, dto);
   }
 }

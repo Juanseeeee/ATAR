@@ -305,29 +305,50 @@ export class MonetizationService {
       platformRuleLabel: rule?.label ?? null,
       sellerCommissionPercent: settings?.sellerCommissionPercent ?? 1,
       sellerCommissionOptions: [...SELLER_COMMISSION_OPTIONS],
+      buyerBonusPercent: settings?.buyerBonusPercent ?? 0,
     };
   }
 
-  async updateFeeSettings(user: AuthUser, sellerCommissionPercent: number) {
+  async updateFeeSettings(
+    user: AuthUser,
+    dto: { sellerCommissionPercent?: number; buyerBonusPercent?: number },
+  ) {
     this.assertAdmin(user);
-    if (!(SELLER_COMMISSION_OPTIONS as readonly number[]).includes(sellerCommissionPercent)) {
+    const { sellerCommissionPercent, buyerBonusPercent } = dto;
+    if (sellerCommissionPercent === undefined && buyerBonusPercent === undefined) {
+      throw new BadRequestException('No hay cambios para guardar.');
+    }
+    if (
+      sellerCommissionPercent !== undefined &&
+      !(SELLER_COMMISSION_OPTIONS as readonly number[]).includes(sellerCommissionPercent)
+    ) {
       throw new BadRequestException('La comisión del vendedor debe ser 0,5% o 1%.');
     }
     const previous = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
+    const data = {
+      ...(sellerCommissionPercent !== undefined ? { sellerCommissionPercent } : {}),
+      ...(buyerBonusPercent !== undefined ? { buyerBonusPercent } : {}),
+    };
     await this.prisma.$transaction([
       this.prisma.billingSettings.upsert({
         where: { id: 'default' },
-        create: { id: 'default', sellerCommissionPercent },
-        update: { sellerCommissionPercent },
+        create: { id: 'default', ...data },
+        update: data,
       }),
       this.prisma.billingAuditLog.create({
         data: {
           actorUserId: user.userId,
-          action: 'SELLER_COMMISSION_PERCENT_UPDATED',
+          action:
+            buyerBonusPercent !== undefined && sellerCommissionPercent === undefined
+              ? 'BUYER_BONUS_PERCENT_UPDATED'
+              : 'SELLER_COMMISSION_PERCENT_UPDATED',
           entity: 'BillingSettings',
           entityId: 'default',
-          previousValue: { sellerCommissionPercent: previous?.sellerCommissionPercent ?? 1 },
-          newValue: { sellerCommissionPercent },
+          previousValue: {
+            sellerCommissionPercent: previous?.sellerCommissionPercent ?? 1,
+            buyerBonusPercent: previous?.buyerBonusPercent ?? 0,
+          },
+          newValue: data,
         },
       }),
     ]);

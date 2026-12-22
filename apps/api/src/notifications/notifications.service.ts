@@ -13,6 +13,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ListNotificationsQueryDto } from './dto/list-notifications-query.dto';
 import { RegisterPushEndpointDto } from './dto/register-push-endpoint.dto';
 
+function atariaHref(metadata: Prisma.JsonValue | null | undefined) {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const value = (metadata as Record<string, unknown>).atariaHref;
+  return typeof value === 'string' ? value : null;
+}
+
 type RecipientInput = {
   companyId: string;
   roles?: MembershipRole[];
@@ -235,10 +241,78 @@ export class NotificationsService {
     return this.dispatch(users, input);
   }
 
-  private async dispatch(recipients: RecipientRecord[], input: NotificationContent) {
+  /**
+   * ATARIA avisa sola: para los avisos que piden hacer algo, el pedido que
+   * ATARIA resuelve al abrirla ("Armá la cotización para X", "Confirmá la
+   * orden de X"). El aviso al celular abre ATARIA con ese pedido y la lista de
+   * avisos ofrece "Resolver con ATARIA". El comprador o el vendedor igual
+   * confirma cada accion con un boton.
+   */
+  private async atariaFor(input: NotificationContent): Promise<{ prompt: string; href: string } | null> {
+    const metadata = (input.metadata ?? {}) as Record<string, unknown>;
+    const href = input.href ?? '';
+    const buyer = href.startsWith('/dashboard/comprador');
+    const requestId = typeof metadata.requestId === 'string' ? metadata.requestId : null;
+    let title: string | null = null;
+    if (requestId) {
+      const request = await this.prisma.request
+        .findUnique({ where: { id: requestId }, select: { title: true } })
+        .catch(() => null);
+      title = request?.title ?? null;
+    }
+    const about = title ? ` «${title.slice(0, 120)}»` : '';
+    let prompt: string | null = null;
+    switch (input.type) {
+      case NotificationType.QUOTE_SUBMITTED:
+      case NotificationType.QUOTE_UPDATED:
+        if (buyer) prompt = `¿Qué cotizaciones me llegaron para${about || ' mi último pedido'}?`;
+        break;
+      case NotificationType.FULFILLMENT_UPDATED:
+        if (buyer && title) {
+          prompt =
+            metadata.fulfillmentStatus === 'DELIVERED'
+              ? `Quiero confirmar la recepción de${about}`
+              : `¿Cómo viene el pedido de${about}?`;
+        }
+        break;
+      case NotificationType.REQUEST_RECEIVED:
+      case NotificationType.REQUEST_ASSIGNED:
+        if (!buyer && title) prompt = `Armá la cotización para${about}`;
+        break;
+      case NotificationType.ORDER_ISSUED:
+        if (!buyer && title) prompt = `Confirmá la orden de compra de${about}`;
+        break;
+      case NotificationType.REPRESENTATION_REQUESTED:
+        if (href.endsWith('/equipo')) prompt = '¿Quién pidió representar a mi empresa?';
+        break;
+      case NotificationType.BILLING_SETTLEMENT_ISSUED:
+      case NotificationType.BILLING_SETTLEMENT_DUE_SOON:
+      case NotificationType.BILLING_SETTLEMENT_OVERDUE:
+        if (!buyer) prompt = '¿Cuánto le debo a ATAR?';
+        break;
+      default:
+        break;
+    }
+    if (!prompt) return null;
+    const home = buyer ? '/dashboard/comprador' : '/dashboard/proveedor';
+    return { prompt, href: `${home}?ataria=${encodeURIComponent(prompt)}` };
+  }
+
+  private async dispatch(recipients: RecipientRecord[], original: NotificationContent) {
     if (recipients.length === 0) {
       return [];
     }
+    const ataria = await this.atariaFor(original).catch(() => null);
+    const input: NotificationContent = ataria
+      ? {
+          ...original,
+          metadata: {
+            ...((original.metadata ?? {}) as Record<string, Prisma.InputJsonValue>),
+            ataria: ataria.prompt,
+            atariaHref: ataria.href,
+          },
+        }
+      : original;
 
     const hasEmailProvider = this.hasEmailProvider();
     const notifications = await this.prisma.$transaction(
@@ -453,6 +527,7 @@ export class NotificationsService {
       detail: string | null;
       href: string | null;
       type: NotificationType;
+      metadata?: Prisma.JsonValue | null;
     },
     recipient: RecipientRecord,
   ) {
@@ -470,7 +545,11 @@ export class NotificationsService {
     await Promise.all(
       endpoints.map((endpoint) =>
         endpoint.channel === PushChannel.WEB
-          ? this.sendWebPush(endpoint.id, endpoint.endpoint, endpoint.payload, notification)
+          ? this.sendWebPush(endpoint.id, endpoint.endpoint, endpoint.payload, {
+              ...notification,
+              // El aviso abre ATARIA resolviendolo, si corresponde.
+              href: atariaHref(notification.metadata) ?? notification.href,
+            })
           : this.sendExpoPush(endpoint.id, endpoint.endpoint, recipient.firstName, notification),
       ),
     );

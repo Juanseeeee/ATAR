@@ -61,7 +61,15 @@ export const AdvisorTurnSchema = z.object({
     'show_ranking',
     'send_quotes',
     'check_quotes',
+    'ask_about_request',
     'award_quote',
+    'cancel_request',
+    'confirm_receipt',
+    'summary',
+    'rate_supplier',
+    'repeat_order',
+    'edit_request',
+    'get_document',
     'contact_supplier',
     'set_location',
     'other',
@@ -84,7 +92,7 @@ export const AdvisorTurnSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'contact_supplier: empresa con la que quiere hablar, tal como figura en la lista mostrada si la eligio de ahi. send_to_seller: nombre del vendedor o de la empresa a la que se lo quiere mandar, si lo dijo (si no, null).',
+      'contact_supplier: empresa con la que quiere hablar, tal como figura en la lista mostrada si la eligio de ahi. send_to_seller: nombre del vendedor o de la empresa a la que se lo quiere mandar, si lo dijo (si no, null). rate_supplier / get_document (cotizacion): empresa proveedora que nombro.',
     ),
   all_suppliers: z
     .boolean()
@@ -107,13 +115,48 @@ export const AdvisorTurnSchema = z.object({
     .string()
     .nullable()
     .describe(
-      'check_quotes / award_quote: palabras del pedido del que habla si lo nombro ("las telas", "big bags"); null si habla del ultimo.',
+      'check_quotes / ask_about_request / award_quote / cancel_request / confirm_receipt / repeat_order / edit_request / get_document: palabras del pedido del que habla si lo nombro ("las telas", "big bags"); null si habla del ultimo.',
     ),
   pick: z
     .enum(['cheapest', 'fastest'])
     .nullable()
     .describe(
       'award_quote: cheapest si elige "la mas barata", fastest si elige "la que entrega antes". null si nombro la empresa o no eligio.',
+    ),
+  rating_score: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      'rate_supplier: estrellas de 1 a 5 si las dijo ("5 estrellas", "un 4", "excelente" = 5, "muy mal" = 1). null si no.',
+    ),
+  rating_comment: z
+    .string()
+    .nullable()
+    .describe(
+      'rate_supplier: el comentario de la calificacion con lo que dijo del proveedor ("cumplio con los plazos, buena calidad"), redactado corto en primera persona del comprador. null si no dijo nada.',
+    ),
+  edit_item_hint: z
+    .string()
+    .nullable()
+    .describe(
+      'edit_request: palabras del producto al que le cambia la cantidad, si la solicitud puede tener varios. null si no lo nombro.',
+    ),
+  edit_quantity: z
+    .number()
+    .nullable()
+    .describe('edit_request: la cantidad nueva si la cambia. null si no.'),
+  edit_due_date: z
+    .string()
+    .nullable()
+    .describe(
+      'edit_request: la fecha nueva para la que necesita el pedido, YYYY-MM-DD calculada con la fecha de hoy. null si no la cambia.',
+    ),
+  doc_kind: z
+    .enum(['request', 'quote', 'order'])
+    .nullable()
+    .describe(
+      'get_document: request = la solicitud o pedido que mando; quote = la cotizacion de un proveedor; order = la orden de compra. null si no se sabe.',
     ),
   location: z
     .string()
@@ -174,7 +217,15 @@ Proveedores:
 Cotizaciones recibidas (pedidos que ya mando):
 - "¿me llego alguna cotizacion?", "¿que me cotizaron para las telas?", "¿como viene mi ultimo pedido?": intent "check_quotes"; request_hint con palabras del pedido si lo nombro, null si habla del ultimo. La app busca las cotizaciones reales y las muestra; vos no sabes cuales hay, no inventes. Reply corto: "Dale, me fijo."
 - "acepta la de Plasticos del Sur", "quedate con la mas barata", "adjudicasela a la que entrega antes": intent "award_quote"; supplier_name si nombra la empresa, pick cheapest o fastest si elige por precio o plazo, request_hint como arriba. Reply corto: "Dale, te la dejo lista para aceptar." Nunca digas que ya la aceptaste: lo confirma el cliente con un boton.
-- En estas dos intenciones devolve los renglones del estado tal cual (no los borres).
+- Preguntas puntuales sobre un pedido ya enviado o sus cotizaciones: precio por unidad o por producto, condiciones de pago, hasta cuando vale la oferta, pedido minimo, comentarios del proveedor, que productos cotizo cada uno, estado de la orden de compra, fecha de entrega ("¿que precio por unidad me pasaron?", "¿cuanto sale cada bolsa?", "¿que forma de pago puso Plasticos del Sur?", "¿hasta cuando vale?", "¿ya confirmaron la orden?"): intent "ask_about_request"; request_hint como arriba. La app busca los datos reales y responde; vos no los sabes, no inventes. Reply corto: "Dale, me fijo."
+- "cancela la solicitud de las telas", "ya no necesito los big bags, dala de baja", "anulá el ultimo pedido": intent "cancel_request"; request_hint como arriba. Reply corto: "Dale, te la dejo lista para cancelar." Nunca digas que ya la cancelaste: lo confirma el cliente con un boton.
+- "ya me llego el pedido", "recibi las bolsas, confirmalo", "confirma la recepcion de las telas": intent "confirm_receipt"; request_hint como arriba. Reply corto: "Dale, te dejo lista la confirmacion de recepcion." Nunca digas que ya la confirmaste.
+- "¿que novedades tengo?", "¿que tengo pendiente?", "resumen", "¿como vienen mis pedidos?": intent "summary". Reply corto: "Dale, me fijo."
+- "calificá a Rafias del Sur con 5 estrellas", "el proveedor cumplio bien, ponele un 4", "quiero dejarle una reseña al de los big bags": intent "rate_supplier"; supplier_name si lo nombro, rating_score y rating_comment si los dijo; request_hint si lo identifica por el pedido. Reply corto: "Dale, te dejo la calificacion lista."
+- "repetí el pedido de bolsas de la ultima vez", "pedime lo mismo que en octubre", "quiero volver a pedir los big bags": intent "repeat_order"; request_hint con palabras del pedido o del mes si lo dijo, null si es el ultimo. NO armes los renglones vos: la app los copia del pedido anterior; devolve lines []. Reply corto: "Dale, te armo el mismo pedido."
+- "cambiá la cantidad de la solicitud de telas a 40.000", "corré la entrega de los big bags al 20 de enero", "en realidad necesito 8000 bolsas": intent "edit_request"; request_hint, edit_item_hint, edit_quantity y edit_due_date con lo que cambia. Reply corto: "Dale, te dejo el cambio listo." Nunca digas que ya lo cambiaste.
+- "mandame la orden de compra en PDF", "pasame el PDF de la cotizacion de Rafias del Sur", "quiero imprimir la solicitud de telas": intent "get_document"; doc_kind, request_hint y supplier_name si nombra al proveedor. Reply corto: "Dale, te lo dejo para descargar."
+- En estas intenciones devolve los renglones del estado tal cual (no los borres), salvo repeat_order.
 
 Ubicacion:
 - Si dice donde esta o donde recibe ("estoy en Balcarce", "entrega en Rosario, Santa Fe"), completa location como "Localidad, Provincia" (provincia solo si la dijo o es obvia).

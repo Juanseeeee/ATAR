@@ -103,6 +103,8 @@ export type PurchaseOrderRecord = {
   id: string;
   requestId: string;
   orderNumber: string;
+  /** Numeracion propia del comprador (la de ATAR no cambia). */
+  buyerOrderNumber?: string | null;
   fulfillmentStatus: OrderFulfillmentStatus;
   issuedAt: string;
   promisedDate: string | null;
@@ -138,6 +140,8 @@ export type QuoteItemRecord = {
 
 export type RequestRecord = {
   id: string;
+  /** Numero unico de trazabilidad (ATAR-2026-000158). */
+  traceCode?: string | null;
   title: string;
   productName?: string | null;
   description: string;
@@ -529,7 +533,10 @@ export type ProgressRequestPayload = {
 };
 
 export type UpsertOrderPayload = {
+  /** @deprecated el numero de ATAR no cambia; usar buyerOrderNumber. */
   orderNumber?: string;
+  /** Numeracion propia del comprador. */
+  buyerOrderNumber?: string;
   promisedDate?: string;
   notes?: string;
 };
@@ -783,7 +790,7 @@ export type AdvisorRankRecord = {
 };
 
 export type AdvisorTurnRecord = {
-  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'award_quote' | 'contact_supplier' | 'set_location' | 'other';
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'ask_about_request' | 'award_quote' | 'cancel_request' | 'confirm_receipt' | 'summary' | 'rate_supplier' | 'repeat_order' | 'edit_request' | 'get_document' | 'contact_supplier' | 'set_location' | 'other';
   reply: string;
   lines: AdvisorLineView[];
   /** Todos los renglones tienen los datos que el vendedor necesita. */
@@ -807,6 +814,45 @@ export type AdvisorTurnRecord = {
   supplierMatches: Array<{ id: string; name: string; city: string | null; sellers: string[] }> | null;
   /** "¿Me llegó alguna cotización?": las de un pedido ya enviado. */
   receivedQuotes?: AdvisorReceivedQuotesRecord | null;
+  /** "Cancelá la solicitud" / "ya me llegó": lista para confirmar con un toque. */
+  requestAction?: AdvisorRequestActionRecord | null;
+  /** "Calificá a X con 5": calificación lista para publicar. */
+  rating?: AdvisorRatingRecord | null;
+  /** "Cambiá la cantidad a 40.000": cambio listo para guardar. */
+  requestEdit?: AdvisorRequestEditRecord | null;
+  /** "Mandame la orden de compra": PDF para abrir. */
+  document?: AdvisorDocumentRecord | null;
+};
+
+export type AdvisorRatingRecord = {
+  supplierCompanyId: string;
+  supplierName: string;
+  score: number | null;
+  comment: string | null;
+  previous: { score: number; comment: string | null } | null;
+};
+
+export type AdvisorRequestEditRecord = {
+  requestId: string;
+  title: string;
+  items: { requestItemId: string; product: string; from: number | null; to: number; unit: string | null }[];
+  dueDate: { from: string | null; to: string } | null;
+};
+
+export type AdvisorDocumentRecord = {
+  kind: DocumentPdfKind;
+  id: string;
+  title: string;
+  label: string;
+};
+
+/** Acción sobre una solicitud que el comprador confirma con un botón. */
+export type AdvisorRequestActionRecord = {
+  kind: 'cancel_request' | 'confirm_receipt';
+  requestId: string;
+  title: string;
+  supplierName: string | null;
+  openQuotes: number;
 };
 
 /** Cotizaciones que le llegaron al comprador para un pedido (precio final, con comisiones). */
@@ -940,19 +986,42 @@ export type SellerQuoteDraftRecord = {
     requestItemId?: string;
     /** El vendedor dijo que este producto no lo tiene. */
     unavailable?: boolean;
+    /** Al modificar una cotización: alternativa ofrecida y su nota, que se conservan. */
+    alternative?: boolean;
+    note?: string | null;
   }[];
   leadTimeDays?: number | null;
   notes?: string | null;
   /** Ya la había cotizado: si la manda de nuevo, se actualiza. */
   alreadyQuoted?: boolean;
+  /** Condiciones que se mandan con la cotización (al modificar, se conservan las que tenía). */
+  paymentTerms?: string | null;
+  validUntil?: string | null;
+  minimumOrder?: number | null;
+  /** Modificación de una cotización enviada: qué cambia, para mostrarlo. */
+  changes?: string[];
+};
+
+/** Orden de compra ganada que el vendedor avanza con un toque. */
+export type SellerOrderUpdateRecord = {
+  requestId: string;
+  title: string;
+  buyerCompanyName: string;
+  current: OrderFulfillmentStatus;
+  /** Pasos a hacer en orden (si salta estados, se hacen todos). */
+  steps: UpdateFulfillmentPayload['action'][];
 };
 
 /** Lo que la pantalla le pasa a ATARIA de ventas: sus datos con refs cortas (S1, C1, M1). */
 export type SellerInterpretContext = {
   requests: { ref: string; title: string; buyer: string; city: string | null; quoted: boolean; lines: { n: number; product: string; quantity: string | null }[] }[];
-  quotes: { ref: string; title: string; buyer: string; status: string }[];
+  quotes: { ref: string; title: string; buyer: string; status: string; currency: string | null; validUntil: string | null; order: string | null; lines: { n: number; product: string; price: number | null }[] }[];
   conversations: { ref: string; buyer: string; context: string; unread: number; lastMessage: string | null }[];
   sellers: string[];
+  clients: { ref: string; name: string }[];
+  prices: { ref: string; product: string; price: number; currency: string; unit: string }[];
+  representation: string[];
+  manager: boolean;
 };
 
 /** Lo que entendió ATARIA de ventas (las tarjetas se arman con los datos reales). */
@@ -961,19 +1030,47 @@ export type SellerInterpretRecord = {
   reply: string;
   request_filter: 'not_quoted' | 'quoted' | 'all';
   request_refs: string[];
-  quote_filter: 'waiting' | 'awarded' | 'all';
+  quote_filter: 'waiting' | 'awarded' | 'expiring' | 'all';
   conversation_ref: string | null;
   reply_text: string | null;
   draft: {
     request_ref: string | null;
     prices: { line: number; unit_price: number | null; unavailable: boolean }[];
-    currency: 'ARS' | 'USD';
+    currency: 'ARS' | 'USD' | null;
     lead_time_days: number | null;
     notes: string;
+    payment_terms?: string | null;
+    valid_until?: string | null;
+    minimum_order?: number | null;
     send: boolean;
   };
+  /** update_quote / advance_order: la cotización (C1) o el pedido ganado. */
+  quote_ref?: string | null;
+  order_action?: UpdateFulfillmentPayload['action'] | null;
   seller_name: string | null;
+  /** ask_about: solicitud (S1) o cotización (C1) por la que pregunta. */
+  about_ref?: string | null;
+  /** ask_about, my_numbers, reviews, billing, client_note: la respuesta con los datos reales (null si no se pudo leer). */
+  answer?: string | null;
+  doc_kind?: 'quote' | 'order' | 'request' | null;
+  client_ref?: string | null;
+  note_text?: string | null;
+  assign_request_ref?: string | null;
+  commission_month?: string | null;
+  invite?: { first_name: string; last_name: string; email: string } | null;
+  representation_action?: 'list' | 'accept' | 'reject' | null;
+  price?: { ref: string | null; product: string; unit_price: number | null; currency: 'ARS' | 'USD' | null } | null;
 };
+
+/** Tarjetas de las acciones de ATARIA de ventas que se confirman con un toque. */
+export type SellerFollowUpRecord = { quoteId: string; requestId: string; title: string; buyerCompanyName: string; message: string };
+export type SellerDocumentRecord = { kind: DocumentPdfKind; id: string; title: string; label: string };
+export type SellerNoteRecord = { buyerCompanyId: string; buyerCompanyName: string; text: string };
+export type SellerAssignRecord = { requestId: string; title: string; buyerCompanyName: string; sellerUserId: string; sellerName: string };
+export type SellerPayCommissionsRecord = { sellerName: string; totalLabel: string; items: { id: string; title: string; buyerCompanyName: string | null; amountLabel: string; createdAt: string }[] };
+export type SellerInviteRecord = { firstName: string; lastName: string; email: string };
+export type SellerRepresentationRecord = { items: { id: string; sellerName: string; email: string; message: string | null; createdAt: string }[]; highlightId: string | null; action: 'accept' | 'reject' | null };
+export type SellerPriceUpdateRecord = { price: ReferencePriceRecord; to: number; currency: 'ARS' | 'USD' };
 
 /** Tarjetas que ATARIA puede mostrar debajo de su respuesta. */
 export type SellerAdvisorCardRecord =
@@ -982,6 +1079,15 @@ export type SellerAdvisorCardRecord =
   | { kind: 'conversations'; items: SellerConversationItemRecord[] }
   | { kind: 'quotes'; items: SellerQuoteItemRecord[] }
   | { kind: 'quote_draft'; draft: SellerQuoteDraftRecord }
+  | { kind: 'order_update'; order: SellerOrderUpdateRecord }
+  | { kind: 'follow_up'; followUp: SellerFollowUpRecord }
+  | { kind: 'document'; document: SellerDocumentRecord }
+  | { kind: 'note'; note: SellerNoteRecord }
+  | { kind: 'assign'; assign: SellerAssignRecord }
+  | { kind: 'pay_commissions'; pay: SellerPayCommissionsRecord }
+  | { kind: 'invite'; invite: SellerInviteRecord }
+  | { kind: 'representation'; representation: SellerRepresentationRecord }
+  | { kind: 'price_update'; priceUpdate: SellerPriceUpdateRecord }
   | { kind: 'clients'; items: { id: string; name: string; city?: string | null; openRequests: number; lastContactAt?: string | null }[] }
   | { kind: 'commissions'; items: SellerAdvisorCommissionItem[] };
 
@@ -999,8 +1105,22 @@ export type SellerAdvisorTurnRecord = {
     | 'list_requests'
     | 'list_messages'
     | 'reply_message'
+    | 'ask_about'
     | 'list_quotes'
     | 'draft_quote'
+    | 'update_quote'
+    | 'advance_order'
+    | 'follow_up'
+    | 'get_document'
+    | 'client_note'
+    | 'my_numbers'
+    | 'reviews'
+    | 'pay_commissions'
+    | 'assign_request'
+    | 'invite_seller'
+    | 'representation'
+    | 'update_price'
+    | 'billing'
     | 'list_clients'
     | 'commissions'
     | 'help'
@@ -1177,6 +1297,14 @@ export type ChatQuoteResult = {
   currency: string;
   title: string;
 };
+
+/** "Resolver con ATARIA": el link que abre ATARIA con el pedido del aviso (si lo tiene). */
+export function notificationAtariaHref(notification: Pick<NotificationRecord, 'metadata'>) {
+  const metadata = notification.metadata;
+  if (!metadata || typeof metadata !== 'object') return null;
+  const href = (metadata as { atariaHref?: unknown }).atariaHref;
+  return typeof href === 'string' && href.startsWith('/dashboard/') ? href : null;
+}
 
 export type NotificationRecord = {
   id: string;
@@ -1614,6 +1742,235 @@ export type FeeSettingsRecord = {
   platformRuleLabel: string | null;
   sellerCommissionPercent: number;
   sellerCommissionOptions: number[];
+  /** Bonificacion al comprador por entrega recibida (la financia ATAR). */
+  buyerBonusPercent: number;
+};
+
+// ---------------------------------------------------------------- operaciones
+// Trazabilidad y cumplimiento de la orden: entregas parciales, recepcion
+// (en la plataforma o por QR), facturas y comision por entrega.
+
+export type DeliveryStatus = 'IN_TRANSIT' | 'RECEIVED' | 'RECEIVED_WITH_DIFFERENCES' | 'REJECTED';
+export type OperationState = 'PENDING_APPROVAL' | 'IN_PREPARATION' | 'IN_TRANSIT' | 'PARTIAL' | 'COMPLETED';
+
+export type OperationDocumentRecord = {
+  id: string;
+  kind: 'REMITO' | 'INVOICE' | 'CREDIT_NOTE' | 'RECEIPT_EVIDENCE';
+  fileName: string;
+  mimeType: string;
+  size: number;
+  deliveryId: string | null;
+  uploadedVia: string | null;
+  createdAt: string;
+};
+
+export type OperationLineRecord = {
+  key: string;
+  product: string;
+  unit: string | null;
+  ordered: number | null;
+  dispatched: number;
+  inTransit: number;
+  received: number;
+  rejected: number;
+  missing: number;
+  invoiced: number;
+  pending: number;
+  toDispatch: number | null;
+  unitPrice: number | null;
+  netUnitPrice?: number | null;
+};
+
+export type OperationDeliveryRecord = {
+  id: string;
+  code: string;
+  sequence: number;
+  status: DeliveryStatus;
+  statusLabel: string;
+  remitoNumber: string | null;
+  notes: string | null;
+  dispatchedAt: string;
+  receivedAt: string | null;
+  receivedByName: string | null;
+  receivedByDni: string | null;
+  receiptChannel: string | null;
+  receiptNotes: string | null;
+  receiptToken: string;
+  items: Array<{
+    lineKey: string;
+    product: string;
+    unit: string | null;
+    dispatched: number;
+    received: number | null;
+    rejected: number | null;
+  }>;
+  documents: OperationDocumentRecord[];
+};
+
+export type OperationInvoiceRecord = {
+  id: string;
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate: string | null;
+  cae: string | null;
+  currency: string;
+  netAmount: number;
+  taxAmount: number | null;
+  totalAmount: number | null;
+  referencesOrder: boolean;
+  document: OperationDocumentRecord | null;
+  items: Array<{ lineKey: string | null; description: string; quantity: number | null; unitPrice: number | null }>;
+  createdAt: string;
+};
+
+export type OperationAlertRecord = {
+  code: string;
+  severity: 'info' | 'warning' | 'danger';
+  message: string;
+  adminOnly?: boolean;
+};
+
+export type OperationTrackingRecord = {
+  requestId: string;
+  title: string;
+  traceCode: string | null;
+  quoteCode: string | null;
+  orderCode: string | null;
+  orderNumber: string;
+  buyerOrderNumber: string | null;
+  legend: string | null;
+  requestStatus: RequestStatus;
+  fulfillmentStatus: OrderFulfillmentStatus;
+  promisedDate: string | null;
+  currency: string;
+  buyer: { id: string; name: string };
+  supplier: { id: string; name: string };
+  viewer: { buyer: boolean; supplier: boolean; admin: boolean };
+  state: OperationState;
+  stateLabel: string;
+  delayed: boolean;
+  percent: number;
+  orderedValue: number | null;
+  receivedValue: number;
+  invoicedNet: number;
+  lines: OperationLineRecord[];
+  deliveries: OperationDeliveryRecord[];
+  invoices: OperationInvoiceRecord[];
+  alerts: OperationAlertRecord[];
+  commission?: {
+    ratePercent: number | null;
+    potential: number | null;
+    generated: number;
+    pending: number | null;
+    currency: string;
+  };
+  bonus?: { amount: number; currency: string };
+};
+
+export type OperationFilePayload = { name: string; mimeType: string; data: string };
+
+export type ReceiptOutcome = 'OK' | 'DIFFERENCES' | 'REJECTED';
+
+export type ConfirmReceiptPayload = {
+  outcome: ReceiptOutcome;
+  items?: Array<{ lineKey: string; received: number; rejected: number }>;
+  receiverName?: string;
+  receiverDni?: string;
+  notes?: string;
+  evidence?: OperationFilePayload;
+};
+
+export type InvoiceDraftRecord = {
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate: string | null;
+  cae: string | null;
+  supplierTaxId: string | null;
+  buyerTaxId: string | null;
+  currency: string;
+  netAmount: number | null;
+  taxAmount: number | null;
+  totalAmount: number | null;
+  referencesOrder: boolean;
+  items: Array<{ lineKey: string | null; description: string; quantity: number | null; unitPrice: number | null }>;
+};
+
+export type InvoiceReadRecord = { documentId: string; warning: string | null; draft: InvoiceDraftRecord };
+
+export type RegisterInvoicePayload = {
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate?: string;
+  cae?: string;
+  supplierTaxId?: string;
+  buyerTaxId?: string;
+  currency: string;
+  netAmount: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  referencesOrder?: boolean;
+  documentId?: string;
+  items?: Array<{ lineKey?: string | null; description: string; quantity?: number | null; unitPrice?: number | null }>;
+};
+
+export type PublicReceiptRecord = {
+  code: string;
+  orderCode: string | null;
+  buyerOrderNumber: string | null;
+  title: string;
+  buyerName: string;
+  supplierName: string;
+  remitoNumber: string | null;
+  dispatchedAt: string;
+  status: DeliveryStatus;
+  statusLabel: string;
+  receivedAt: string | null;
+  receivedByName: string | null;
+  items: Array<{
+    lineKey: string;
+    product: string;
+    unit: string | null;
+    dispatched: number;
+    received: number | null;
+    rejected: number | null;
+  }>;
+};
+
+export type OperationsOverviewRow = {
+  requestId: string;
+  traceCode: string | null;
+  title: string;
+  buyer: string;
+  supplier: string;
+  currency: string;
+  orderValue: number;
+  receivedValue: number;
+  percent: number;
+  state: OperationState;
+  stateLabel: string;
+  delayed: boolean;
+  commissionPotential: number;
+  commissionGenerated: number;
+  buyerBonus: number;
+  alerts: number;
+  alertMessages: string[];
+  promisedDate: string | null;
+  issuedAt: string;
+};
+
+export type OperationsOverviewRecord = {
+  rows: OperationsOverviewRow[];
+  totals: Array<{
+    currency: string;
+    operations: number;
+    confirmed: number;
+    accepted: number;
+    pending: number;
+    commissionPotential: number;
+    commissionGenerated: number;
+    commissionPending: number;
+    buyerBonus: number;
+  }>;
 };
 
 export type PositioningPlanRecord = {
@@ -2015,6 +2372,17 @@ export const atarApi = {
       method: 'DELETE',
     }, token);
   },
+  /** Ajuste puntual (cantidades o fecha de entrega) de una solicitud abierta. */
+  adjustRequest(
+    requestId: string,
+    payload: { dueDate?: string; items?: { requestItemId: string; quantity: number }[] },
+    token: string,
+  ) {
+    return request<RequestRecord>(`/requests/${requestId}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
   cancelRequest(requestId: string, token: string) {
     return request<RequestRecord>(`/requests/${requestId}/cancel`, {
       method: 'POST',
@@ -2412,7 +2780,10 @@ export const atarApi = {
     return request<SellerDailySummaryRecord>('/assistant/seller/summary', undefined, token);
   },
   /** ATARIA de ventas: Claude interpreta lo que pide el vendedor sobre sus datos. */
-  sellerAdvisorInterpret(payload: { messages: { role: 'user' | 'assistant'; text: string }[]; context: SellerInterpretContext }, token: string) {
+  sellerAdvisorInterpret(
+    payload: { messages: { role: 'user' | 'assistant'; text: string }[]; context: SellerInterpretContext; refIds?: Record<string, string> },
+    token: string,
+  ) {
     return request<SellerInterpretRecord>('/assistant/seller/interpret', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -2634,6 +3005,97 @@ export const atarApi = {
       { method: 'PATCH', body: JSON.stringify({ sellerCommissionPercent }) },
       token,
     );
+  },
+  updateBuyerBonus(buyerBonusPercent: number, token: string) {
+    return request<FeeSettingsRecord>(
+      '/billing/admin/fee-settings',
+      { method: 'PATCH', body: JSON.stringify({ buyerBonusPercent }) },
+      token,
+    );
+  },
+
+  // ------------------------------------------------------------- operaciones
+  getOperationTracking(requestId: string, token: string) {
+    return request<OperationTrackingRecord>(`/operations/${encodeURIComponent(requestId)}/tracking`, undefined, token);
+  },
+  createDelivery(
+    requestId: string,
+    payload: {
+      items: Array<{ lineKey: string; quantity: number }>;
+      remitoNumber?: string;
+      notes?: string;
+      remito?: OperationFilePayload;
+    },
+    token: string,
+  ) {
+    return request<{ deliveryId: string; tracking: OperationTrackingRecord }>(
+      `/operations/${encodeURIComponent(requestId)}/deliveries`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  attachRemito(deliveryId: string, file: OperationFilePayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/deliveries/${encodeURIComponent(deliveryId)}/remito`,
+      { method: 'POST', body: JSON.stringify({ file }) },
+      token,
+    );
+  },
+  confirmDelivery(deliveryId: string, payload: ConfirmReceiptPayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/deliveries/${encodeURIComponent(deliveryId)}/receipt`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  closeOrderWithBalance(requestId: string, reason: string, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/${encodeURIComponent(requestId)}/close`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      token,
+    );
+  },
+  readInvoice(requestId: string, kind: 'INVOICE' | 'CREDIT_NOTE', file: OperationFilePayload, token: string) {
+    return request<InvoiceReadRecord>(
+      `/operations/${encodeURIComponent(requestId)}/invoices/read`,
+      { method: 'POST', body: JSON.stringify({ kind, file }) },
+      token,
+    );
+  },
+  registerInvoice(requestId: string, payload: RegisterInvoicePayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/${encodeURIComponent(requestId)}/invoices`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  deleteInvoice(invoiceId: string, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/invoices/${encodeURIComponent(invoiceId)}`,
+      { method: 'DELETE' },
+      token,
+    );
+  },
+  getOperationFile(documentId: string, token: string) {
+    return fetchPdf(`/operations/documents/${encodeURIComponent(documentId)}`, 'GET', token, `archivo-${documentId}`);
+  },
+  getDeliveryPdf(deliveryId: string, token: string) {
+    return fetchPdf(`/operations/deliveries/${encodeURIComponent(deliveryId)}/pdf`, 'GET', token, `despacho-${deliveryId}.pdf`);
+  },
+  getPublicReceipt(receiptToken: string) {
+    return request<PublicReceiptRecord>(`/public/receipts/${encodeURIComponent(receiptToken)}`);
+  },
+  confirmPublicReceipt(receiptToken: string, payload: ConfirmReceiptPayload) {
+    return request<PublicReceiptRecord>(`/public/receipts/${encodeURIComponent(receiptToken)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  getOperationsOverview(token: string) {
+    return request<OperationsOverviewRecord>('/admin/operations', undefined, token);
+  },
+  runOperationsFollowUp(token: string) {
+    return request<{ sent: number; details: string[] }>('/admin/operations/follow-up/run', { method: 'POST' }, token);
   },
   getPositioning(token: string) {
     return request<PositioningOverview>('/positioning', undefined, token);

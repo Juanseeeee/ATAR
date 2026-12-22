@@ -374,6 +374,9 @@ model Request {
   buyerCompanyId        String
   awardedQuoteId        String?                 @unique
   title                 String
+  // Numero unico de trazabilidad (ATAR-2026-000158): acompaña toda la vida
+  // comercial de la operacion. Se asigna al crear y no cambia.
+  traceCode             String?                 @unique
   productName           String?
   description           String
   category              String
@@ -467,6 +470,9 @@ model Quote {
   validUntil         DateTime?
   minimumOrder       Float?
   technicalComment   String?
+  // Correlativo del presupuesto dentro de la operacion (P01, P02...). Se
+  // asigna al enviarlo y no cambia.
+  traceSeq           Int?
   status             QuoteStatus         @default(DRAFT)
   awardedForRequest  Request?            @relation("AwardedRequestQuote")
   conversations      Conversation[]
@@ -583,13 +589,182 @@ model PurchaseOrder {
   id                String                 @id @default(cuid())
   requestId         String                 @unique
   orderNumber       String                 @unique
+  // Numeracion propia del comprador (si usa la suya). La de ATAR no cambia.
+  buyerOrderNumber  String?
   fulfillmentStatus OrderFulfillmentStatus @default(ISSUED)
   issuedAt          DateTime               @default(now())
   promisedDate      DateTime?
   notes             String?
   request           Request                @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  deliveries        OrderDelivery[]
+  invoices          OrderInvoice[]
   createdAt         DateTime               @default(now())
   updatedAt         DateTime               @updatedAt
+}
+
+// ============================================================================
+// TRAZABILIDAD Y CUMPLIMIENTO DE LA ORDEN
+// Cada OC se cumple en una o mas entregas (E01, E02...). El proveedor informa
+// el despacho (remito), el comprador confirma lo recibido (en la plataforma o
+// con el QR/enlace del remito) y el proveedor registra la factura. ATAR cruza
+// las tres fuentes con la OC y genera la comision de cada entrega recibida.
+// ============================================================================
+
+model TraceCounter {
+  year Int @id
+  last Int @default(0)
+}
+
+enum DeliveryStatus {
+  IN_TRANSIT
+  RECEIVED
+  RECEIVED_WITH_DIFFERENCES
+  REJECTED
+}
+
+enum OperationDocumentKind {
+  REMITO
+  INVOICE
+  CREDIT_NOTE
+  RECEIPT_EVIDENCE
+}
+
+enum InvoiceKind {
+  INVOICE
+  CREDIT_NOTE
+}
+
+model OrderDelivery {
+  id                 String              @id @default(cuid())
+  orderId            String
+  requestId          String
+  sequence           Int
+  status             DeliveryStatus      @default(IN_TRANSIT)
+  remitoNumber       String?
+  notes              String?
+  dispatchedAt       DateTime            @default(now())
+  dispatchedByUserId String?
+  // Codigo secreto del QR / enlace de recepcion (sin usuario).
+  receiptToken       String              @unique
+  receivedAt         DateTime?
+  receivedByName     String?
+  receivedByDni      String?
+  receivedByUserId   String?
+  receiptChannel     String? // PLATFORM | LINK
+  receiptNotes       String?
+  order              PurchaseOrder       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  items              OrderDeliveryItem[]
+  documents          OperationDocument[]
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@unique([orderId, sequence])
+  @@index([requestId])
+  @@index([status])
+}
+
+model OrderDeliveryItem {
+  id                 String        @id @default(cuid())
+  deliveryId         String
+  // RequestItem.id, o "main" si la solicitud no tiene renglones.
+  lineKey            String
+  productName        String
+  unit               String?
+  quantityDispatched Float
+  // Aceptado conforme y rechazado. Lo que falta = despachado - ambos.
+  quantityReceived   Float?
+  quantityRejected   Float?
+  delivery           OrderDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@unique([deliveryId, lineKey])
+}
+
+// Archivos de la operacion (remito, factura, fotos de la recepcion). Se
+// guardan en la base (max 5 MB) para no depender de un storage externo.
+model OperationDocument {
+  id               String                @id @default(cuid())
+  requestId        String
+  deliveryId       String?
+  kind             OperationDocumentKind
+  fileName         String
+  mimeType         String
+  size             Int
+  data             Bytes
+  uploadedByUserId String?
+  uploadedVia      String? // PLATFORM | LINK
+  delivery         OrderDelivery?        @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+  invoice          OrderInvoice?
+  createdAt        DateTime              @default(now())
+
+  @@index([requestId])
+}
+
+model OrderInvoice {
+  id                String             @id @default(cuid())
+  requestId         String
+  orderId           String
+  supplierCompanyId String
+  kind              InvoiceKind        @default(INVOICE)
+  number            String
+  issueDate         DateTime?
+  cae               String?
+  supplierTaxId     String?
+  buyerTaxId        String?
+  currency          String
+  netAmount         Float
+  taxAmount         Float?
+  totalAmount       Float?
+  // La factura menciona el codigo de la operacion o de la OC.
+  referencesOrder   Boolean            @default(false)
+  documentId        String?            @unique
+  extracted         Json?
+  createdByUserId   String?
+  order             PurchaseOrder      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  document          OperationDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  items             OrderInvoiceItem[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  // Control de comprobantes duplicados.
+  @@unique([supplierCompanyId, kind, number])
+  @@index([requestId])
+}
+
+model OrderInvoiceItem {
+  id          String       @id @default(cuid())
+  invoiceId   String
+  lineKey     String?
+  description String
+  quantity    Float?
+  unitPrice   Float?
+  invoice     OrderInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+}
+
+// Bonificacion al comprador por entrega recibida dentro de ATAR. La financia
+// ATAR (sale de su comision) y queda como saldo a favor; como se usa se define
+// mas adelante. El % vive en BillingSettings.buyerBonusPercent (0 = apagada).
+model BuyerCredit {
+  id             String   @id @default(cuid())
+  buyerCompanyId String
+  requestId      String
+  deliveryId     String   @unique
+  baseAmount     Float
+  ratePercent    Float
+  amount         Float
+  currency       String
+  status         String   @default("ACCRUED")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([buyerCompanyId])
+}
+
+// Seguimiento automatico: una fila por aviso ya enviado (no se repite).
+model FollowUpLog {
+  key       String   @id
+  createdAt DateTime @default(now())
 }
 
 model Conversation {
@@ -789,6 +964,9 @@ model BillingCommission {
   commissionAmount    Float
   currency            String
   status              CommissionStatus   @default(PENDING)
+  // Entrega que origina la comision ("ALL" = operacion completa, modelo
+  // anterior a las entregas parciales).
+  deliveryKey         String             @default("ALL")
   periodId            String?
   settlementId        String?
   generatedAt         DateTime           @default(now())
@@ -805,7 +983,7 @@ model BillingCommission {
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
 
-  @@unique([requestId, commissionType])
+  @@unique([requestId, commissionType, deliveryKey])
   @@index([companyId, status])
   @@index([periodId])
   @@index([settlementId])
@@ -958,6 +1136,8 @@ model BillingSettings {
   updatedAt               DateTime             @updatedAt
   // Comision del vendedor que se suma al precio de la cotizacion (1 = 1%).
   sellerCommissionPercent Float                @default(1)
+  // Bonificacion al comprador por entrega recibida (1 = 1%). 0 = apagada.
+  buyerBonusPercent       Float                @default(0)
 }
 
 // Anotaciones personales de un proveedor o vendedor sobre un cliente (CRM). Las

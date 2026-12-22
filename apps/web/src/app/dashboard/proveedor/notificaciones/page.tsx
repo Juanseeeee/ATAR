@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import SupplierDashboardShell from '@/components/dashboard/supplier-dashboard-shell';
 import PushOptIn from '@/components/notifications/push-opt-in';
-import { atarApi, type NotificationRecord } from '@/lib/atar-api';
+import { atarApi, notificationAtariaHref, type NotificationRecord } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
 import {
   SUPPLIER_COUNTERS_REFRESH_EVENT,
@@ -191,6 +191,11 @@ export default function SupplierNotificationsPage() {
                           Nueva
                         </span>
                       )}
+                      {notificationAtariaHref(notification) ? (
+                        <Link className="text-sm font-semibold text-indigo-600 hover:text-indigo-700" href={notificationAtariaHref(notification)!}>
+                          Resolver con ATARIA
+                        </Link>
+                      ) : null}
                       {notification.href ? (
                         <Link className="text-sm font-semibold text-seller-600 hover:text-seller-700" href={notification.href}>
                           {notification.type === 'NEW_MESSAGE' ? 'Ver mensaje' : 'Ver detalle'}

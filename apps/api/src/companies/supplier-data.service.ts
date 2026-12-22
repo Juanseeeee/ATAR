@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CompanyType } from '@prisma/client';
+import { CompanyType, QuoteStatus } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user.interface';
 import {
   assertManager,
@@ -257,7 +257,7 @@ export class SupplierDataService {
     }
     if (!(await this.hasTalked(buyerCompanyId, supplierCompanyId))) {
       throw new ForbiddenException(
-        'Podes calificar a un proveedor despues de hablar con el.',
+        'Podes calificar a un proveedor despues de hablar con el o de comprarle.',
       );
     }
     const author = await this.prisma.user.findUnique({
@@ -325,12 +325,23 @@ export class SupplierDataService {
     };
   }
 
+  /** Hablo con la proveedora por el chat o le compro (cotizacion aceptada). */
   private async hasTalked(buyerCompanyId: string, supplierCompanyId: string) {
-    const conversation = await this.prisma.conversation.findFirst({
-      where: { buyerCompanyId, supplierCompanyId, messages: { some: {} } },
-      select: { id: true },
-    });
-    return Boolean(conversation);
+    const [conversation, purchase] = await Promise.all([
+      this.prisma.conversation.findFirst({
+        where: { buyerCompanyId, supplierCompanyId, messages: { some: {} } },
+        select: { id: true },
+      }),
+      this.prisma.quote.findFirst({
+        where: {
+          supplierCompanyId,
+          status: QuoteStatus.AWARDED,
+          request: { buyerCompanyId },
+        },
+        select: { id: true },
+      }),
+    ]);
+    return Boolean(conversation || purchase);
   }
 }
 

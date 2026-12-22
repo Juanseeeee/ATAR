@@ -17,6 +17,10 @@ import {
   type AdvisorLocationRecord,
   type AdvisorOptionsRecord,
   type AdvisorReceivedQuotesRecord,
+  type AdvisorRequestActionRecord,
+  type AdvisorRatingRecord,
+  type AdvisorRequestEditRecord,
+  type AdvisorDocumentRecord,
   type AdvisorRanking,
   type AdvisorState,
   type AdvisorSupplierRecord,
@@ -24,6 +28,7 @@ import {
   type AdvisorTurnRecord,
   type LocalityRecord,
 } from '@/lib/atar-api';
+import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
 import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
 import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
 import { getDefaultUnit } from '@/lib/request-units';
@@ -65,6 +70,10 @@ type Entry =
   | { id: string; kind: 'contact'; contact: AdvisorContactRecord; sentConversationId?: string }
   | { id: string; kind: 'matches'; matches: NonNullable<AdvisorTurnRecord['supplierMatches']> }
   | { id: string; kind: 'received'; received: AdvisorReceivedQuotesRecord; awardedQuoteId?: string }
+  | { id: string; kind: 'request-action'; action: AdvisorRequestActionRecord; done?: boolean }
+  | { id: string; kind: 'rating'; rating: AdvisorRatingRecord; done?: boolean }
+  | { id: string; kind: 'request-edit'; edit: AdvisorRequestEditRecord; done?: boolean }
+  | { id: string; kind: 'document'; document: AdvisorDocumentRecord }
   | { id: string; kind: 'no-suppliers'; lines: AdvisorLineView[] };
 
 type Attachment = { image?: PreparedImage; pdf?: { data: string; name: string } };
@@ -236,7 +245,7 @@ function orderSummary(lines: AdvisorLineRecord[]) {
   return `${amount}${line.product}${specs ? ` · ${specs}` : ''}`;
 }
 
-export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: string }) {
+export default function BuyerAdvisor({ initialQuery = '', atariaPrompt = '' }: { initialQuery?: string; atariaPrompt?: string }) {
   const router = useRouter();
   const { session } = useAuth();
   const token = session?.accessToken ?? '';
@@ -348,6 +357,18 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restored, token, initialQuery, router]);
 
+  // Llegó desde un aviso ("Resolver con ATARIA"): se lo pide sin borrar la charla en curso.
+  const handledAtariaRef = useRef('');
+  useEffect(() => {
+    if (!restored || !token || !atariaPrompt || handledAtariaRef.current === atariaPrompt) return;
+    handledAtariaRef.current = atariaPrompt;
+    router.replace('/dashboard/comprador', { scroll: false });
+    const timer = window.setTimeout(() => void sendTurn(atariaPrompt), 0);
+    return () => window.clearTimeout(timer);
+    // sendTurn usa refs: no hace falta como dependencia.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored, token, atariaPrompt, router]);
+
   const append = useCallback((...next: Entry[]) => setEntries((current) => [...current, ...next]), []);
 
   // La charla en curso empezó por voz: el panel de voz acompaña hasta que
@@ -382,6 +403,10 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     contact?: AdvisorContactRecord | null;
     supplierMatches?: AdvisorTurnRecord['supplierMatches'];
     receivedQuotes?: AdvisorReceivedQuotesRecord | null;
+    requestAction?: AdvisorRequestActionRecord | null;
+    rating?: AdvisorRatingRecord | null;
+    requestEdit?: AdvisorRequestEditRecord | null;
+    document?: AdvisorDocumentRecord | null;
   }) {
     const previous = stateRef.current.lines;
     const lines = result.lines ?? previous;
@@ -416,6 +441,10 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
     if (result.contact) next.push({ id: newId(), kind: 'contact', contact: result.contact });
     if (result.supplierMatches?.length) next.push({ id: newId(), kind: 'matches', matches: result.supplierMatches });
     if (result.receivedQuotes) next.push({ id: newId(), kind: 'received', received: result.receivedQuotes });
+    if (result.requestAction) next.push({ id: newId(), kind: 'request-action', action: result.requestAction });
+    if (result.rating) next.push({ id: newId(), kind: 'rating', rating: result.rating });
+    if (result.requestEdit) next.push({ id: newId(), kind: 'request-edit', edit: result.requestEdit });
+    if (result.document) next.push({ id: newId(), kind: 'document', document: result.document });
 
     stateRef.current = { ...stateRef.current, lines };
     setState((current) => ({
@@ -630,6 +659,82 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
       setIssueFor({ requestId: received.requestId, supplierName: quote.supplierName });
     } catch (caught) {
       setError(errorText(caught, 'No pude aceptar la cotización. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** "Cancelar solicitud" / "Confirmar recepción" en la tarjeta que dejó ATARIA. */
+  async function confirmRequestAction(entryId: string, action: AdvisorRequestActionRecord) {
+    if (!token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      if (action.kind === 'cancel_request') {
+        await atarApi.cancelRequest(action.requestId, token);
+      } else {
+        await atarApi.progressRequest(action.requestId, { action: 'CONFIRM_RECEIPT' }, token);
+      }
+      setEntries((current) => current.map((entry) => (entry.id === entryId && entry.kind === 'request-action' ? { ...entry, done: true } : entry)));
+      if (action.kind === 'confirm_receipt') celebrate();
+      const reply =
+        action.kind === 'cancel_request'
+          ? `Listo, cancelé «${action.title}».${action.openQuotes ? ' Les avisé a los proveedores que habían cotizado.' : ''}`
+          : `Listo, confirmaste la recepción de «${action.title}» y el pedido quedó cerrado.${action.supplierName ? ` Si querés, después calificá a ${action.supplierName} desde la solicitud.` : ''}`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, action.kind === 'cancel_request' ? 'No pude cancelar la solicitud. Probá de nuevo.' : 'No pude confirmar la recepción. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function markDone(entryId: string) {
+    setEntries((current) => current.map((entry) => (entry.id === entryId && (entry.kind === 'rating' || entry.kind === 'request-edit') ? { ...entry, done: true } : entry)));
+  }
+
+  /** "Calificar" en la tarjeta: publica la calificación del proveedor. */
+  async function rateSupplier(entryId: string, rating: AdvisorRatingRecord, score: number, comment: string) {
+    if (!token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      await atarApi.rateSupplier(rating.supplierCompanyId, { score, comment: comment.trim() || null }, token);
+      markDone(entryId);
+      const reply = `Listo, calificaste a ${rating.supplierName} con ${score} ${score === 1 ? 'estrella' : 'estrellas'}. ¡Gracias! Les sirve a otros compradores.`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude publicar la calificación. Probá de nuevo.'));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** "Guardar cambios" en la tarjeta: ajusta cantidades o fecha de la solicitud. */
+  async function saveRequestEdit(entryId: string, edit: AdvisorRequestEditRecord) {
+    if (!token || busy) return;
+    voice.stopSpeaking();
+    setError(null);
+    setBusy('sending');
+    try {
+      await atarApi.adjustRequest(
+        edit.requestId,
+        {
+          ...(edit.dueDate ? { dueDate: edit.dueDate.to } : {}),
+          ...(edit.items.length ? { items: edit.items.map((item) => ({ requestItemId: item.requestItemId, quantity: item.to })) } : {}),
+        },
+        token,
+      );
+      markDone(entryId);
+      const reply = `Listo, guardé los cambios en «${edit.title}».`;
+      append({ id: newId(), kind: 'text', role: 'assistant', text: reply });
+      void voice.speak(reply);
+    } catch (caught) {
+      setError(errorText(caught, 'No pude guardar los cambios. Probá de nuevo.'));
     } finally {
       setBusy(null);
     }
@@ -883,6 +988,9 @@ export default function BuyerAdvisor({ initialQuery = '' }: { initialQuery?: str
                 onPublish={publishOpenRequest}
                 onSend={(contact, body) => void sendContact(entry.id, contact, body)}
                 onAward={(received, quoteId) => void awardQuote(entry.id, received, quoteId)}
+                onRequestAction={(action) => void confirmRequestAction(entry.id, action)}
+                onRate={(rating, score, comment) => void rateSupplier(entry.id, rating, score, comment)}
+                onSaveEdit={(edit) => void saveRequestEdit(entry.id, edit)}
                 lines={state.lines}
               />
             ))}
@@ -1102,6 +1210,153 @@ function ReceivedQuotesCard({
   );
 }
 
+/** Calificación del proveedor: estrellas y comentario, se publica con un toque. */
+function RatingCard({
+  rating,
+  busy,
+  done,
+  onRate,
+}: {
+  rating: AdvisorRatingRecord;
+  busy: boolean;
+  done: boolean;
+  onRate: (score: number, comment: string) => void;
+}) {
+  const [score, setScore] = useState(rating.score ?? rating.previous?.score ?? 0);
+  const [comment, setComment] = useState(rating.comment ?? rating.previous?.comment ?? '');
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white">
+      <div className="px-4 py-3">
+        <p className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400">{rating.previous ? 'Actualizar calificación' : 'Calificar proveedor'}</p>
+        <p className="mt-0.5 break-words text-[15px] font-bold text-slate-950">{rating.supplierName}</p>
+        <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Estrellas">
+          {[1, 2, 3, 4, 5].map((value) => (
+            <button
+              aria-checked={score === value}
+              aria-label={`${value} ${value === 1 ? 'estrella' : 'estrellas'}`}
+              className={`text-[28px] leading-none transition ${value <= score ? 'text-amber-400' : 'text-slate-300 hover:text-amber-200'}`}
+              disabled={done || busy}
+              key={value}
+              onClick={() => setScore(value)}
+              role="radio"
+              type="button"
+            >
+              ★
+            </button>
+          ))}
+        </div>
+        {done ? (
+          comment.trim() ? <p className="mt-2 text-[13.5px] text-slate-700">«{comment.trim()}»</p> : null
+        ) : (
+          <textarea
+            className="mt-2 w-full resize-none rounded-lg border border-slate-200 px-2.5 py-2 text-[13.5px] text-slate-800 outline-none focus:border-indigo-500"
+            maxLength={1000}
+            onChange={(event) => setComment(event.target.value)}
+            placeholder="Comentario (opcional): cumplimiento, calidad, atención…"
+            rows={2}
+            value={comment}
+          />
+        )}
+      </div>
+      <div className="flex justify-end border-t border-slate-100 px-4 py-2.5">
+        {done ? (
+          <span className="inline-flex h-9 items-center rounded-xl bg-emerald-50 px-3.5 text-[13px] font-semibold text-emerald-700">Calificación publicada</span>
+        ) : (
+          <button className={`${primaryButton} h-9 px-3.5 text-[13px]`} disabled={busy || score < 1} onClick={() => onRate(score, comment)} type="button">
+            Calificar
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Cambio de cantidades o fecha de una solicitud abierta, listo para guardar. */
+function RequestEditCard({ edit, busy, done, onSave }: { edit: AdvisorRequestEditRecord; busy: boolean; done: boolean; onSave: () => void }) {
+  const date = (value: string) => new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(value));
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white">
+      <div className="px-4 py-3">
+        <p className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400">Modificar solicitud</p>
+        <p className="mt-0.5 break-words text-[15px] font-bold text-slate-950">{edit.title}</p>
+        <ul className="mt-2 space-y-1 text-[13.5px] text-slate-700">
+          {edit.items.map((item) => (
+            <li key={item.requestItemId}>
+              {item.product}: <span className="text-slate-400 line-through">{item.from?.toLocaleString('es-AR') ?? 'sin cantidad'}</span> → <strong>{item.to.toLocaleString('es-AR')}{item.unit ? ` ${item.unit}` : ''}</strong>
+            </li>
+          ))}
+          {edit.dueDate ? (
+            <li>
+              Entrega: {edit.dueDate.from ? <span className="text-slate-400 line-through">{date(edit.dueDate.from)}</span> : 'sin fecha'} → <strong>{date(edit.dueDate.to)}</strong>
+            </li>
+          ) : null}
+        </ul>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 px-4 py-2.5">
+        <Link className={`${secondaryButton} h-9 px-3 text-[13px]`} href={`/dashboard/comprador/solicitudes/${edit.requestId}`}>
+          Ver la solicitud
+        </Link>
+        {done ? (
+          <span className="inline-flex h-9 items-center rounded-xl bg-emerald-50 px-3.5 text-[13px] font-semibold text-emerald-700">Cambios guardados</span>
+        ) : (
+          <button className={`${primaryButton} h-9 px-3.5 text-[13px]`} disabled={busy} onClick={onSave} type="button">
+            Guardar cambios
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Cancelar una solicitud o confirmar la recepción: ATARIA lo deja listo, el comprador confirma. */
+function RequestActionCard({
+  action,
+  busy,
+  done,
+  onConfirm,
+}: {
+  action: AdvisorRequestActionRecord;
+  busy: boolean;
+  done: boolean;
+  onConfirm: () => void;
+}) {
+  const cancel = action.kind === 'cancel_request';
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-300 bg-white">
+      <div className="px-4 py-3">
+        <p className="text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400">{cancel ? 'Cancelar solicitud' : 'Confirmar recepción'}</p>
+        <p className="mt-0.5 break-words text-[15px] font-bold text-slate-950">{action.title}</p>
+        <p className="mt-1 text-[13px] text-slate-600">
+          {cancel
+            ? action.openQuotes
+              ? `${action.openQuotes === 1 ? 'La cotización recibida queda rechazada' : `Las ${action.openQuotes} cotizaciones recibidas quedan rechazadas`} y se avisa a los proveedores. No se puede deshacer.`
+              : 'Los proveedores ya no podrán cotizarla. No se puede deshacer.'
+            : `Confirmás que recibiste el pedido${action.supplierName ? ` de ${action.supplierName}` : ''}. El pedido queda cerrado.`}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 px-4 py-2.5">
+        <Link className={`${secondaryButton} h-9 px-3 text-[13px]`} href={`/dashboard/comprador/solicitudes/${action.requestId}`}>
+          Ver la solicitud
+        </Link>
+        {done ? (
+          <span className="inline-flex h-9 items-center rounded-xl bg-emerald-50 px-3.5 text-[13px] font-semibold text-emerald-700">
+            {cancel ? 'Solicitud cancelada' : 'Recepción confirmada'}
+          </span>
+        ) : (
+          <button
+            className={`${cancel ? 'inline-flex items-center justify-center rounded-xl bg-rose-600 font-semibold text-white hover:bg-rose-700 disabled:opacity-60' : primaryButton} h-9 px-3.5 text-[13px]`}
+            disabled={busy}
+            onClick={onConfirm}
+            type="button"
+          >
+            {cancel ? 'Cancelar solicitud' : 'Confirmar recepción'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Panel de voz sobre la barra de escribir: ATARIA grande escuchando, pensando
  * o hablando, con lo que se puede hacer en cada momento.
@@ -1188,6 +1443,9 @@ function EntryView({
   onOpenChat,
   onPublish,
   onAward,
+  onRequestAction,
+  onRate,
+  onSaveEdit,
 }: {
   entry: Entry;
   busy: boolean;
@@ -1207,7 +1465,30 @@ function EntryView({
   onOpenChat: (conversationId: string) => void;
   onPublish: (lines: AdvisorLineRecord[]) => void;
   onAward: (received: AdvisorReceivedQuotesRecord, quoteId: string) => void;
+  onRequestAction: (action: AdvisorRequestActionRecord) => void;
+  onRate: (rating: AdvisorRatingRecord, score: number, comment: string) => void;
+  onSaveEdit: (edit: AdvisorRequestEditRecord) => void;
 }) {
+  if (entry.kind === 'rating') {
+    return <RatingCard busy={busy} done={Boolean(entry.done)} onRate={(score, comment) => onRate(entry.rating, score, comment)} rating={entry.rating} />;
+  }
+  if (entry.kind === 'request-edit') {
+    return <RequestEditCard busy={busy} done={Boolean(entry.done)} edit={entry.edit} onSave={() => onSaveEdit(entry.edit)} />;
+  }
+  if (entry.kind === 'document') {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-3">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11.5px] font-bold uppercase tracking-[0.12em] text-slate-400">{entry.document.label}</span>
+          <span className="block break-words text-[14.5px] font-semibold text-slate-900">{entry.document.title}</span>
+        </span>
+        <DocumentPdfButton id={entry.document.id} kind={entry.document.kind} label="Abrir PDF" variant="solid" />
+      </div>
+    );
+  }
+  if (entry.kind === 'request-action') {
+    return <RequestActionCard action={entry.action} busy={busy} done={Boolean(entry.done)} onConfirm={() => onRequestAction(entry.action)} />;
+  }
   if (entry.kind === 'received') {
     return <ReceivedQuotesCard awardedQuoteId={entry.awardedQuoteId} busy={busy} onAward={(quoteId) => onAward(entry.received, quoteId)} received={entry.received} />;
   }

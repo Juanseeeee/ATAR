@@ -24,8 +24,12 @@ import {
   resolveSupplierWorkspace,
 } from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { OperationsService } from '../operations/operations.service';
+import { orderTraceCode } from '../operations/trace';
+import { TraceService } from '../operations/trace.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from './assignments.service';
+import { AdjustRequestDto } from './dto/adjust-request.dto';
 import { CreateRequestDto } from './dto/create-request.dto';
 import { FulfillmentAction } from './dto/update-fulfillment.dto';
 import { ProgressRequestAction } from './dto/progress-request.dto';
@@ -40,6 +44,8 @@ export class RequestsService {
     private readonly notificationsService: NotificationsService,
     private readonly assignmentsService: AssignmentsService,
     private readonly billingService: BillingService,
+    private readonly trace: TraceService,
+    private readonly operations: OperationsService,
   ) {}
 
   async create(user: AuthUser, dto: CreateRequestDto, activeCompanyId?: string) {
@@ -121,6 +127,8 @@ export class RequestsService {
         buyerCompany: true,
       },
     });
+    // Numero unico de trazabilidad (ATAR-AAAA-NNNNNN) desde la primera consulta.
+    created.traceCode = await this.trace.ensureQuietly(created.id);
 
     // Solicitud dirigida: si el comprador eligio proveedores y la publica, se
     // les avisa. Sin proveedores elegidos sigue siendo mercado abierto (pull).
@@ -333,6 +341,70 @@ export class RequestsService {
    * historial: rechaza las cotizaciones vigentes, marca las oportunidades de
    * los proveedores como perdidas y notifica a quienes habian cotizado.
    */
+  /**
+   * Ajuste puntual de una solicitud abierta: cantidades de renglones (solo si
+   * todavia no recibio cotizaciones, para no dejarlas desactualizadas) o la
+   * fecha de entrega (se avisa a los proveedores que ya cotizaron).
+   */
+  async adjust(user: AuthUser, id: string, dto: AdjustRequestDto, activeCompanyId?: string) {
+    const buyerCompanyId = this.getCompanyIdForRole(user, MembershipRole.BUYER, activeCompanyId);
+    const request = await this.prisma.request.findUnique({
+      where: { id },
+      include: {
+        items: { select: { id: true } },
+        quotes: { where: { status: { not: QuoteStatus.DRAFT } }, select: { supplierCompanyId: true } },
+      },
+    });
+    if (!request) {
+      throw new NotFoundException('Pedido no encontrado.');
+    }
+    if (request.buyerCompanyId !== buyerCompanyId && !this.isAdmin(user)) {
+      throw new ForbiddenException('No tenes acceso para editar este pedido.');
+    }
+    const open: RequestStatus[] = [RequestStatus.DRAFT, RequestStatus.PUBLISHED, RequestStatus.REVIEWING];
+    if (!open.includes(request.status)) {
+      throw new BadRequestException('Solo se pueden modificar solicitudes abiertas (sin adjudicar).');
+    }
+    const items = dto.items ?? [];
+    if (!items.length && !dto.dueDate) {
+      throw new BadRequestException('No hay nada para cambiar.');
+    }
+    if (items.length && request.quotes.length > 0) {
+      throw new BadRequestException(
+        'La solicitud ya recibio cotizaciones: si cambias la cantidad quedarian desactualizadas. Cancelala y pedila de nuevo, o avisale al proveedor por el chat.',
+      );
+    }
+    const ownItems = new Set(request.items.map((item) => item.id));
+    if (items.some((item) => !ownItems.has(item.requestItemId))) {
+      throw new BadRequestException('Uno de los renglones no pertenece a esta solicitud.');
+    }
+
+    await this.prisma.$transaction([
+      ...items.map((item) =>
+        this.prisma.requestItem.update({ where: { id: item.requestItemId }, data: { quantity: item.quantity } }),
+      ),
+      ...(dto.dueDate ? [this.prisma.request.update({ where: { id }, data: { dueDate: new Date(dto.dueDate) } })] : []),
+    ]);
+
+    if (dto.dueDate && request.quotes.length > 0) {
+      const buyerCompanyName = await this.getCompanyNameById(buyerCompanyId);
+      const date = new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(dto.dueDate));
+      for (const supplierCompanyId of new Set(request.quotes.map((quote) => quote.supplierCompanyId))) {
+        await this.notificationsService.createForCompany({
+          companyId: supplierCompanyId,
+          roles: [MembershipRole.SUPPLIER],
+          excludeUserId: user.userId,
+          type: NotificationType.REQUEST_UPDATED,
+          title: 'Cambio la fecha de entrega',
+          detail: `${buyerCompanyName ?? 'El comprador'} ahora necesita ${request.title} para el ${date}.`,
+          href: `/dashboard/proveedor/solicitudes/${id}`,
+          metadata: { requestId: id },
+        });
+      }
+    }
+    return this.findOne(user, id, activeCompanyId);
+  }
+
   async cancel(user: AuthUser, id: string, activeCompanyId?: string) {
     const buyerCompanyId = this.getCompanyIdForRole(user, MembershipRole.BUYER, activeCompanyId);
     const buyerCompanyName = await this.getCompanyNameById(buyerCompanyId);
@@ -680,16 +752,28 @@ export class RequestsService {
       throw new BadRequestException('La solicitud debe estar adjudicada antes de avanzar comercialmente.');
     }
 
-    // Confirmar recepcion solo tiene sentido cuando el proveedor ya marco la
-    // entrega. Es el handshake que cierra el pedido.
-    if (
-      action === 'CONFIRM_RECEIPT' &&
-      request.order?.fulfillmentStatus !== OrderFulfillmentStatus.DELIVERED
-    ) {
-      throw new BadRequestException(
-        'Solo podes confirmar la recepcion cuando el proveedor marco el pedido como entregado.',
-      );
+    // Confirmar recepcion: todo lo que esta en camino llega conforme. Las
+    // entregas parciales, la comision por entrega y el cierre de la orden los
+    // maneja OperationsService (con diferencias se usa el detalle de entregas).
+    if (action === 'CONFIRM_RECEIPT') {
+      if (request.status !== RequestStatus.ORDER_ISSUED || !request.order) {
+        throw new BadRequestException('La orden de compra no está activa.');
+      }
+      await this.operations.confirmAllInTransit(user, id, activeCompanyId);
+      return this.prisma.request.findUnique({
+        where: { id },
+        include: {
+          buyerCompany: true,
+          awardedQuote: { include: { supplierCompany: true } },
+          order: true,
+          quotes: { include: { supplierCompany: true }, orderBy: { createdAt: 'asc' } },
+          events: { orderBy: { createdAt: 'desc' } },
+        },
+      });
     }
+
+    // La OC nace con el codigo de la operacion (ATAR-AAAA-NNNNNN-OC01).
+    const traceCode = action === 'ISSUE_ORDER' ? await this.trace.ensureQuietly(id) : null;
 
     const nextState = this.resolveProgressTransition(request.status, action);
     const eventData = this.buildProgressEvent(action, request.awardedQuote, buyerCompanyName);
@@ -701,7 +785,7 @@ export class RequestsService {
             },
             create: {
               requestId: id,
-              orderNumber: this.generateOrderNumber(id),
+              orderNumber: orderTraceCode(traceCode) ?? this.generateOrderNumber(id),
               fulfillmentStatus: OrderFulfillmentStatus.ISSUED,
             },
             update: {
@@ -797,19 +881,6 @@ export class RequestsService {
       });
     }
 
-    // La operación quedó cerrada (COMPLETED): se genera la comisión de ATAR de
-    // forma idempotente. Best-effort: un fallo de billing no debe tumbar el
-    // cierre de la operación comercial.
-    if (action === 'CONFIRM_RECEIPT' && nextState === RequestStatus.COMPLETED) {
-      try {
-        await this.billingService.generateCommissionForClosedRequest(id);
-      } catch (error) {
-        this.logger.error(
-          `No se pudo generar la comisión de la operación ${id}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-
     return updatedRequest;
   }
 
@@ -836,7 +907,10 @@ export class RequestsService {
       throw new BadRequestException('La orden solo puede editarse cuando la solicitud ya esta emitida.');
     }
 
-    const nextOrderNumber = dto.orderNumber ?? request.order?.orderNumber ?? this.generateOrderNumber(id);
+    // El numero de ATAR no cambia; el del comprador (si usa el suyo) va aparte.
+    const nextOrderNumber =
+      request.order?.orderNumber ?? orderTraceCode(await this.trace.ensureQuietly(id)) ?? this.generateOrderNumber(id);
+    const buyerOrderNumber = (dto.buyerOrderNumber ?? dto.orderNumber)?.trim();
 
     await this.prisma.$transaction([
       this.prisma.purchaseOrder.upsert({
@@ -846,6 +920,7 @@ export class RequestsService {
         create: {
           requestId: id,
           orderNumber: nextOrderNumber,
+          buyerOrderNumber: buyerOrderNumber || null,
           promisedDate: dto.promisedDate ? new Date(dto.promisedDate) : undefined,
           notes: dto.notes,
           fulfillmentStatus: OrderFulfillmentStatus.ISSUED,
@@ -853,7 +928,7 @@ export class RequestsService {
         // fulfillmentStatus NO se toca en el update: lo maneja solo el proveedor
         // via updateFulfillment. El comprador edita unicamente datos operativos.
         update: {
-          orderNumber: nextOrderNumber,
+          ...(buyerOrderNumber !== undefined ? { buyerOrderNumber: buyerOrderNumber || null } : {}),
           promisedDate:
             typeof dto.promisedDate === 'string' ? new Date(dto.promisedDate) : request.order?.promisedDate,
           notes: dto.notes ?? request.order?.notes ?? undefined,
@@ -981,6 +1056,16 @@ export class RequestsService {
         },
       }),
     ]);
+
+    // "Marcar como despachado" sin detalle: sale todo el saldo en una entrega
+    // (con su QR de recepcion). Las parciales se informan desde el pedido.
+    if (action === 'MARK_DISPATCHED') {
+      await this.operations
+        .dispatchRemaining(id, user.userId, { notify: false })
+        .catch((error: unknown) =>
+          this.logger.warn(`No se pudo registrar la entrega de ${id}: ${error instanceof Error ? error.message : String(error)}`),
+        );
+    }
 
     const updatedRequest = await this.prisma.request.findUnique({
       where: { id },

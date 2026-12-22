@@ -153,7 +153,7 @@ export class BillingService implements OnModuleInit {
    * Registra (idempotente) la comisión del vendedor de una operación cerrada.
    * No la cobra ATAR: la empresa se la paga a su vendedor y la marca pagada.
    */
-  async generateSellerCommission(requestId: string) {
+  async generateSellerCommission(requestId: string, receivedNetAmount?: number) {
     const existing = await this.prisma.sellerCommission.findUnique({ where: { requestId } });
     if (existing) return existing;
 
@@ -178,9 +178,13 @@ export class BillingService implements OnModuleInit {
           quoteId: quote.id,
           supplierCompanyId: quote.supplierCompanyId,
           sellerUserId: quote.sellerUserId,
-          baseAmount: quote.netAmount,
+          // Con entregas parciales, sobre lo que efectivamente se recibio.
+          baseAmount: receivedNetAmount ?? quote.netAmount,
           ratePercent: quote.sellerFeePercent,
-          amount: quote.sellerFeeAmount,
+          amount:
+            receivedNetAmount !== undefined
+              ? Math.round(receivedNetAmount * quote.sellerFeePercent) / 100
+              : quote.sellerFeeAmount,
           currency: quote.currency,
           status: SellerCommissionStatus.PENDING,
         },
@@ -188,6 +192,142 @@ export class BillingService implements OnModuleInit {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         return this.prisma.sellerCommission.findUnique({ where: { requestId } });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Comisión de ATAR de UNA entrega recibida (entregas parciales). La base es
+   * el neto del vendedor de lo aceptado por el comprador. Idempotente por
+   * entrega: si el comprador corrige la recepción antes de que se liquide, se
+   * recalcula; si ya se liquidó, queda como está (se ajusta con un ajuste).
+   */
+  async upsertDeliveryCommission(params: { requestId: string; deliveryId: string; baseAmount: number }) {
+    const settings = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
+    if (settings && settings.isEnabled === false) return null;
+
+    const key = {
+      requestId_commissionType_deliveryKey: {
+        requestId: params.requestId,
+        commissionType: CommissionType.SUCCESS_FEE,
+        deliveryKey: params.deliveryId,
+      },
+    };
+    const existing = await this.prisma.billingCommission.findUnique({ where: key });
+    if (existing && existing.status !== CommissionStatus.CONFIRMED && existing.status !== CommissionStatus.PENDING) {
+      return existing;
+    }
+
+    const request = await this.prisma.request.findUnique({
+      where: { id: params.requestId },
+      include: { awardedQuote: true },
+    });
+    const quote = request?.awardedQuote;
+    if (!request || !quote) return null;
+
+    const rule = await this.getActiveRule({
+      payer: BillingPayer.SUPPLIER,
+      currency: quote.currency,
+      companyId: quote.supplierCompanyId,
+    });
+    if (!rule) {
+      this.logger.warn(`Sin regla de comisión vigente para la entrega ${params.deliveryId}; no se genera.`);
+      return null;
+    }
+    const effectiveRule =
+      typeof quote.platformFeePercent === 'number'
+        ? { ...rule, ratePercent: quote.platformFeePercent, fixedAmount: null, minAmount: null, maxAmount: null }
+        : rule;
+    const { commissionAmount, ratePercentSnapshot, fixedAmountSnapshot } = computeCommission(
+      params.baseAmount,
+      effectiveRule,
+    );
+
+    if (params.baseAmount <= 0) {
+      // Entrega rechazada entera: no hay comisión (si existía, se anula).
+      return existing
+        ? this.prisma.billingCommission.update({
+            where: { id: existing.id },
+            data: { status: CommissionStatus.VOID, voidedAt: new Date(), baseAmount: 0, commissionAmount: 0 },
+          })
+        : null;
+    }
+
+    const data = {
+      baseAmount: params.baseAmount,
+      ratePercentSnapshot,
+      fixedAmountSnapshot,
+      commissionAmount,
+      currency: quote.currency,
+      status: CommissionStatus.CONFIRMED,
+      confirmedAt: new Date(),
+      voidedAt: null,
+    };
+    if (existing) {
+      return this.prisma.billingCommission.update({ where: { id: existing.id }, data });
+    }
+    try {
+      return await this.prisma.billingCommission.create({
+        data: {
+          ...data,
+          companyId: rule.payer === BillingPayer.SUPPLIER ? quote.supplierCompanyId : request.buyerCompanyId,
+          requestId: params.requestId,
+          quoteId: quote.id,
+          ruleId: rule.id,
+          ruleVersion: rule.version,
+          commissionType: CommissionType.SUCCESS_FEE,
+          payer: rule.payer,
+          deliveryKey: params.deliveryId,
+          metadata: { source: 'delivery.received', deliveryId: params.deliveryId } as Prisma.InputJsonValue,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return this.prisma.billingCommission.findUnique({ where: key });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Bonificación al comprador por una entrega recibida (la financia ATAR).
+   * Solo si el % está activo; queda como saldo a favor del comprador.
+   */
+  async upsertBuyerCredit(params: {
+    requestId: string;
+    deliveryId: string;
+    buyerCompanyId: string;
+    baseAmount: number;
+    currency: string;
+  }) {
+    const settings = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
+    const existing = await this.prisma.buyerCredit.findUnique({ where: { deliveryId: params.deliveryId } });
+    const rate = existing?.ratePercent ?? settings?.buyerBonusPercent ?? 0;
+    if (!existing && rate <= 0) return null;
+    const amount = Math.round(params.baseAmount * rate) / 100;
+    if (existing) {
+      return this.prisma.buyerCredit.update({
+        where: { id: existing.id },
+        data: { baseAmount: params.baseAmount, amount, status: amount > 0 ? 'ACCRUED' : 'VOID' },
+      });
+    }
+    if (params.baseAmount <= 0) return null;
+    try {
+      return await this.prisma.buyerCredit.create({
+        data: {
+          buyerCompanyId: params.buyerCompanyId,
+          requestId: params.requestId,
+          deliveryId: params.deliveryId,
+          baseAmount: params.baseAmount,
+          ratePercent: rate,
+          amount,
+          currency: params.currency,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return this.prisma.buyerCredit.findUnique({ where: { deliveryId: params.deliveryId } });
       }
       throw error;
     }
@@ -213,7 +353,11 @@ export class BillingService implements OnModuleInit {
     // Idempotencia: si ya existe la comisión de esta operación, no se recrea.
     const existing = await this.prisma.billingCommission.findUnique({
       where: {
-        requestId_commissionType: { requestId, commissionType: CommissionType.SUCCESS_FEE },
+        requestId_commissionType_deliveryKey: {
+          requestId,
+          commissionType: CommissionType.SUCCESS_FEE,
+          deliveryKey: 'ALL',
+        },
       },
     });
     if (existing) {
@@ -288,7 +432,11 @@ export class BillingService implements OnModuleInit {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         return this.prisma.billingCommission.findUnique({
           where: {
-            requestId_commissionType: { requestId, commissionType: CommissionType.SUCCESS_FEE },
+            requestId_commissionType_deliveryKey: {
+          requestId,
+          commissionType: CommissionType.SUCCESS_FEE,
+          deliveryKey: 'ALL',
+        },
           },
         });
       }
