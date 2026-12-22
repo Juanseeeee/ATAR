@@ -4,6 +4,7 @@ import { ActiveCompanyId } from '../auth/decorators/active-company.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AssignmentsService } from './assignments.service';
+import { AdjustRequestDto } from './dto/adjust-request.dto';
 import { AssignRequestDto } from './dto/assign-request.dto';
 import { AwardRequestDto } from './dto/award-request.dto';
 import { CreateRequestDto } from './dto/create-request.dto';
@@ -47,6 +48,17 @@ export class RequestsController {
     @ActiveCompanyId() activeCompanyId?: string,
   ) {
     return this.requestsService.remove(user, id, activeCompanyId);
+  }
+
+  /** Ajuste puntual (cantidades o fecha de entrega) de una solicitud abierta. */
+  @Post(':id/adjust')
+  adjust(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdjustRequestDto,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.requestsService.adjust(user, id, dto, activeCompanyId);
   }
 
   @Post(':id/cancel')

@@ -26,6 +26,7 @@ import {
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from './assignments.service';
+import { AdjustRequestDto } from './dto/adjust-request.dto';
 import { CreateRequestDto } from './dto/create-request.dto';
 import { FulfillmentAction } from './dto/update-fulfillment.dto';
 import { ProgressRequestAction } from './dto/progress-request.dto';
@@ -333,6 +334,70 @@ export class RequestsService {
    * historial: rechaza las cotizaciones vigentes, marca las oportunidades de
    * los proveedores como perdidas y notifica a quienes habian cotizado.
    */
+  /**
+   * Ajuste puntual de una solicitud abierta: cantidades de renglones (solo si
+   * todavia no recibio cotizaciones, para no dejarlas desactualizadas) o la
+   * fecha de entrega (se avisa a los proveedores que ya cotizaron).
+   */
+  async adjust(user: AuthUser, id: string, dto: AdjustRequestDto, activeCompanyId?: string) {
+    const buyerCompanyId = this.getCompanyIdForRole(user, MembershipRole.BUYER, activeCompanyId);
+    const request = await this.prisma.request.findUnique({
+      where: { id },
+      include: {
+        items: { select: { id: true } },
+        quotes: { where: { status: { not: QuoteStatus.DRAFT } }, select: { supplierCompanyId: true } },
+      },
+    });
+    if (!request) {
+      throw new NotFoundException('Pedido no encontrado.');
+    }
+    if (request.buyerCompanyId !== buyerCompanyId && !this.isAdmin(user)) {
+      throw new ForbiddenException('No tenes acceso para editar este pedido.');
+    }
+    const open: RequestStatus[] = [RequestStatus.DRAFT, RequestStatus.PUBLISHED, RequestStatus.REVIEWING];
+    if (!open.includes(request.status)) {
+      throw new BadRequestException('Solo se pueden modificar solicitudes abiertas (sin adjudicar).');
+    }
+    const items = dto.items ?? [];
+    if (!items.length && !dto.dueDate) {
+      throw new BadRequestException('No hay nada para cambiar.');
+    }
+    if (items.length && request.quotes.length > 0) {
+      throw new BadRequestException(
+        'La solicitud ya recibio cotizaciones: si cambias la cantidad quedarian desactualizadas. Cancelala y pedila de nuevo, o avisale al proveedor por el chat.',
+      );
+    }
+    const ownItems = new Set(request.items.map((item) => item.id));
+    if (items.some((item) => !ownItems.has(item.requestItemId))) {
+      throw new BadRequestException('Uno de los renglones no pertenece a esta solicitud.');
+    }
+
+    await this.prisma.$transaction([
+      ...items.map((item) =>
+        this.prisma.requestItem.update({ where: { id: item.requestItemId }, data: { quantity: item.quantity } }),
+      ),
+      ...(dto.dueDate ? [this.prisma.request.update({ where: { id }, data: { dueDate: new Date(dto.dueDate) } })] : []),
+    ]);
+
+    if (dto.dueDate && request.quotes.length > 0) {
+      const buyerCompanyName = await this.getCompanyNameById(buyerCompanyId);
+      const date = new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(dto.dueDate));
+      for (const supplierCompanyId of new Set(request.quotes.map((quote) => quote.supplierCompanyId))) {
+        await this.notificationsService.createForCompany({
+          companyId: supplierCompanyId,
+          roles: [MembershipRole.SUPPLIER],
+          excludeUserId: user.userId,
+          type: NotificationType.REQUEST_UPDATED,
+          title: 'Cambio la fecha de entrega',
+          detail: `${buyerCompanyName ?? 'El comprador'} ahora necesita ${request.title} para el ${date}.`,
+          href: `/dashboard/proveedor/solicitudes/${id}`,
+          metadata: { requestId: id },
+        });
+      }
+    }
+    return this.findOne(user, id, activeCompanyId);
+  }
+
   async cancel(user: AuthUser, id: string, activeCompanyId?: string) {
     const buyerCompanyId = this.getCompanyIdForRole(user, MembershipRole.BUYER, activeCompanyId);
     const buyerCompanyName = await this.getCompanyNameById(buyerCompanyId);

@@ -783,7 +783,7 @@ export type AdvisorRankRecord = {
 };
 
 export type AdvisorTurnRecord = {
-  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'award_quote' | 'contact_supplier' | 'set_location' | 'other';
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'ask_about_request' | 'award_quote' | 'cancel_request' | 'confirm_receipt' | 'summary' | 'rate_supplier' | 'repeat_order' | 'edit_request' | 'get_document' | 'contact_supplier' | 'set_location' | 'other';
   reply: string;
   lines: AdvisorLineView[];
   /** Todos los renglones tienen los datos que el vendedor necesita. */
@@ -807,6 +807,45 @@ export type AdvisorTurnRecord = {
   supplierMatches: Array<{ id: string; name: string; city: string | null; sellers: string[] }> | null;
   /** "¿Me llegó alguna cotización?": las de un pedido ya enviado. */
   receivedQuotes?: AdvisorReceivedQuotesRecord | null;
+  /** "Cancelá la solicitud" / "ya me llegó": lista para confirmar con un toque. */
+  requestAction?: AdvisorRequestActionRecord | null;
+  /** "Calificá a X con 5": calificación lista para publicar. */
+  rating?: AdvisorRatingRecord | null;
+  /** "Cambiá la cantidad a 40.000": cambio listo para guardar. */
+  requestEdit?: AdvisorRequestEditRecord | null;
+  /** "Mandame la orden de compra": PDF para abrir. */
+  document?: AdvisorDocumentRecord | null;
+};
+
+export type AdvisorRatingRecord = {
+  supplierCompanyId: string;
+  supplierName: string;
+  score: number | null;
+  comment: string | null;
+  previous: { score: number; comment: string | null } | null;
+};
+
+export type AdvisorRequestEditRecord = {
+  requestId: string;
+  title: string;
+  items: { requestItemId: string; product: string; from: number | null; to: number; unit: string | null }[];
+  dueDate: { from: string | null; to: string } | null;
+};
+
+export type AdvisorDocumentRecord = {
+  kind: DocumentPdfKind;
+  id: string;
+  title: string;
+  label: string;
+};
+
+/** Acción sobre una solicitud que el comprador confirma con un botón. */
+export type AdvisorRequestActionRecord = {
+  kind: 'cancel_request' | 'confirm_receipt';
+  requestId: string;
+  title: string;
+  supplierName: string | null;
+  openQuotes: number;
 };
 
 /** Cotizaciones que le llegaron al comprador para un pedido (precio final, con comisiones). */
@@ -940,19 +979,42 @@ export type SellerQuoteDraftRecord = {
     requestItemId?: string;
     /** El vendedor dijo que este producto no lo tiene. */
     unavailable?: boolean;
+    /** Al modificar una cotización: alternativa ofrecida y su nota, que se conservan. */
+    alternative?: boolean;
+    note?: string | null;
   }[];
   leadTimeDays?: number | null;
   notes?: string | null;
   /** Ya la había cotizado: si la manda de nuevo, se actualiza. */
   alreadyQuoted?: boolean;
+  /** Condiciones que se mandan con la cotización (al modificar, se conservan las que tenía). */
+  paymentTerms?: string | null;
+  validUntil?: string | null;
+  minimumOrder?: number | null;
+  /** Modificación de una cotización enviada: qué cambia, para mostrarlo. */
+  changes?: string[];
+};
+
+/** Orden de compra ganada que el vendedor avanza con un toque. */
+export type SellerOrderUpdateRecord = {
+  requestId: string;
+  title: string;
+  buyerCompanyName: string;
+  current: OrderFulfillmentStatus;
+  /** Pasos a hacer en orden (si salta estados, se hacen todos). */
+  steps: UpdateFulfillmentPayload['action'][];
 };
 
 /** Lo que la pantalla le pasa a ATARIA de ventas: sus datos con refs cortas (S1, C1, M1). */
 export type SellerInterpretContext = {
   requests: { ref: string; title: string; buyer: string; city: string | null; quoted: boolean; lines: { n: number; product: string; quantity: string | null }[] }[];
-  quotes: { ref: string; title: string; buyer: string; status: string }[];
+  quotes: { ref: string; title: string; buyer: string; status: string; currency: string | null; validUntil: string | null; order: string | null; lines: { n: number; product: string; price: number | null }[] }[];
   conversations: { ref: string; buyer: string; context: string; unread: number; lastMessage: string | null }[];
   sellers: string[];
+  clients: { ref: string; name: string }[];
+  prices: { ref: string; product: string; price: number; currency: string; unit: string }[];
+  representation: string[];
+  manager: boolean;
 };
 
 /** Lo que entendió ATARIA de ventas (las tarjetas se arman con los datos reales). */
@@ -961,19 +1023,47 @@ export type SellerInterpretRecord = {
   reply: string;
   request_filter: 'not_quoted' | 'quoted' | 'all';
   request_refs: string[];
-  quote_filter: 'waiting' | 'awarded' | 'all';
+  quote_filter: 'waiting' | 'awarded' | 'expiring' | 'all';
   conversation_ref: string | null;
   reply_text: string | null;
   draft: {
     request_ref: string | null;
     prices: { line: number; unit_price: number | null; unavailable: boolean }[];
-    currency: 'ARS' | 'USD';
+    currency: 'ARS' | 'USD' | null;
     lead_time_days: number | null;
     notes: string;
+    payment_terms?: string | null;
+    valid_until?: string | null;
+    minimum_order?: number | null;
     send: boolean;
   };
+  /** update_quote / advance_order: la cotización (C1) o el pedido ganado. */
+  quote_ref?: string | null;
+  order_action?: UpdateFulfillmentPayload['action'] | null;
   seller_name: string | null;
+  /** ask_about: solicitud (S1) o cotización (C1) por la que pregunta. */
+  about_ref?: string | null;
+  /** ask_about, my_numbers, reviews, billing, client_note: la respuesta con los datos reales (null si no se pudo leer). */
+  answer?: string | null;
+  doc_kind?: 'quote' | 'order' | 'request' | null;
+  client_ref?: string | null;
+  note_text?: string | null;
+  assign_request_ref?: string | null;
+  commission_month?: string | null;
+  invite?: { first_name: string; last_name: string; email: string } | null;
+  representation_action?: 'list' | 'accept' | 'reject' | null;
+  price?: { ref: string | null; product: string; unit_price: number | null; currency: 'ARS' | 'USD' | null } | null;
 };
+
+/** Tarjetas de las acciones de ATARIA de ventas que se confirman con un toque. */
+export type SellerFollowUpRecord = { quoteId: string; requestId: string; title: string; buyerCompanyName: string; message: string };
+export type SellerDocumentRecord = { kind: DocumentPdfKind; id: string; title: string; label: string };
+export type SellerNoteRecord = { buyerCompanyId: string; buyerCompanyName: string; text: string };
+export type SellerAssignRecord = { requestId: string; title: string; buyerCompanyName: string; sellerUserId: string; sellerName: string };
+export type SellerPayCommissionsRecord = { sellerName: string; totalLabel: string; items: { id: string; title: string; buyerCompanyName: string | null; amountLabel: string; createdAt: string }[] };
+export type SellerInviteRecord = { firstName: string; lastName: string; email: string };
+export type SellerRepresentationRecord = { items: { id: string; sellerName: string; email: string; message: string | null; createdAt: string }[]; highlightId: string | null; action: 'accept' | 'reject' | null };
+export type SellerPriceUpdateRecord = { price: ReferencePriceRecord; to: number; currency: 'ARS' | 'USD' };
 
 /** Tarjetas que ATARIA puede mostrar debajo de su respuesta. */
 export type SellerAdvisorCardRecord =
@@ -982,6 +1072,15 @@ export type SellerAdvisorCardRecord =
   | { kind: 'conversations'; items: SellerConversationItemRecord[] }
   | { kind: 'quotes'; items: SellerQuoteItemRecord[] }
   | { kind: 'quote_draft'; draft: SellerQuoteDraftRecord }
+  | { kind: 'order_update'; order: SellerOrderUpdateRecord }
+  | { kind: 'follow_up'; followUp: SellerFollowUpRecord }
+  | { kind: 'document'; document: SellerDocumentRecord }
+  | { kind: 'note'; note: SellerNoteRecord }
+  | { kind: 'assign'; assign: SellerAssignRecord }
+  | { kind: 'pay_commissions'; pay: SellerPayCommissionsRecord }
+  | { kind: 'invite'; invite: SellerInviteRecord }
+  | { kind: 'representation'; representation: SellerRepresentationRecord }
+  | { kind: 'price_update'; priceUpdate: SellerPriceUpdateRecord }
   | { kind: 'clients'; items: { id: string; name: string; city?: string | null; openRequests: number; lastContactAt?: string | null }[] }
   | { kind: 'commissions'; items: SellerAdvisorCommissionItem[] };
 
@@ -999,8 +1098,22 @@ export type SellerAdvisorTurnRecord = {
     | 'list_requests'
     | 'list_messages'
     | 'reply_message'
+    | 'ask_about'
     | 'list_quotes'
     | 'draft_quote'
+    | 'update_quote'
+    | 'advance_order'
+    | 'follow_up'
+    | 'get_document'
+    | 'client_note'
+    | 'my_numbers'
+    | 'reviews'
+    | 'pay_commissions'
+    | 'assign_request'
+    | 'invite_seller'
+    | 'representation'
+    | 'update_price'
+    | 'billing'
     | 'list_clients'
     | 'commissions'
     | 'help'
@@ -1177,6 +1290,14 @@ export type ChatQuoteResult = {
   currency: string;
   title: string;
 };
+
+/** "Resolver con ATARIA": el link que abre ATARIA con el pedido del aviso (si lo tiene). */
+export function notificationAtariaHref(notification: Pick<NotificationRecord, 'metadata'>) {
+  const metadata = notification.metadata;
+  if (!metadata || typeof metadata !== 'object') return null;
+  const href = (metadata as { atariaHref?: unknown }).atariaHref;
+  return typeof href === 'string' && href.startsWith('/dashboard/') ? href : null;
+}
 
 export type NotificationRecord = {
   id: string;
@@ -2015,6 +2136,17 @@ export const atarApi = {
       method: 'DELETE',
     }, token);
   },
+  /** Ajuste puntual (cantidades o fecha de entrega) de una solicitud abierta. */
+  adjustRequest(
+    requestId: string,
+    payload: { dueDate?: string; items?: { requestItemId: string; quantity: number }[] },
+    token: string,
+  ) {
+    return request<RequestRecord>(`/requests/${requestId}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, token);
+  },
   cancelRequest(requestId: string, token: string) {
     return request<RequestRecord>(`/requests/${requestId}/cancel`, {
       method: 'POST',
@@ -2412,7 +2544,10 @@ export const atarApi = {
     return request<SellerDailySummaryRecord>('/assistant/seller/summary', undefined, token);
   },
   /** ATARIA de ventas: Claude interpreta lo que pide el vendedor sobre sus datos. */
-  sellerAdvisorInterpret(payload: { messages: { role: 'user' | 'assistant'; text: string }[]; context: SellerInterpretContext }, token: string) {
+  sellerAdvisorInterpret(
+    payload: { messages: { role: 'user' | 'assistant'; text: string }[]; context: SellerInterpretContext; refIds?: Record<string, string> },
+    token: string,
+  ) {
     return request<SellerInterpretRecord>('/assistant/seller/interpret', {
       method: 'POST',
       body: JSON.stringify(payload),

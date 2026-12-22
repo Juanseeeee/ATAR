@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { CompanyType, MembershipRole } from '@prisma/client';
 import type { AuthUser } from '../auth/auth-user.interface';
 import { LocationsService } from '../locations/locations.service';
+import { BuyerActionsService } from './buyer-actions.service';
 import { AdvisorService, lineView, normalizeLine } from './advisor.service';
 import { missingFields, OWN_SHEETS } from './product-sheets';
 import type { AdvisorTurn } from './supplier-advisor.ai';
@@ -351,6 +352,12 @@ describe('AdvisorService', () => {
       request_hint: null,
       pick: null,
       location: null,
+      rating_score: null,
+      rating_comment: null,
+      edit_item_hint: null,
+      edit_quantity: null,
+      edit_due_date: null,
+      doc_kind: null,
       attachment_unreadable: false,
       ...partial,
     };
@@ -372,6 +379,36 @@ describe('AdvisorService', () => {
     { label: 'Rollos y Telas', searchKeywords: [], fields: [] },
   ];
 
+  const REQUESTS = [
+    {
+      id: 'req-telas',
+      title: 'Telas tubulares',
+      status: 'REVIEWING',
+      items: [{ productName: 'Tela tubular 60 cm' }],
+      order: null,
+      awardedQuote: null,
+      quotes: [{ id: 'q1' }, { id: 'q2' }],
+    },
+    {
+      id: 'req-bigbag',
+      title: 'Big bags',
+      status: 'ORDER_ISSUED',
+      items: [{ productName: 'Big bag 1000 kg' }],
+      order: { fulfillmentStatus: 'DELIVERED' },
+      awardedQuote: { supplierCompany: { name: 'Rafias del Sur' } },
+      quotes: [],
+    },
+    {
+      id: 'req-bolsas',
+      title: 'Bolsas de papa',
+      status: 'ORDER_ISSUED',
+      items: [{ productName: 'Bolsa 20 kg' }],
+      order: { fulfillmentStatus: 'IN_PRODUCTION' },
+      awardedQuote: { supplierCompany: { name: 'Plasticos Norte' } },
+      quotes: [],
+    },
+  ];
+
   function build(
     result: AdvisorTurn,
     companyLocation: {
@@ -382,6 +419,15 @@ describe('AdvisorService', () => {
   ) {
     const prisma = {
       company: { findUnique: jest.fn().mockResolvedValue(companyLocation) },
+      request: { findMany: jest.fn().mockResolvedValue(REQUESTS) },
+      quote: { findMany: jest.fn().mockResolvedValue([]) },
+      notification: { count: jest.fn().mockResolvedValue(0) },
+    };
+    const records = { answer: jest.fn().mockResolvedValue('respuesta') };
+    const supplierData = {
+      ratingForBuyer: jest
+        .fn()
+        .mockResolvedValue({ canRate: true, mine: null }),
     };
     const assistant = {
       consumeRateLimit: jest.fn(),
@@ -409,8 +455,10 @@ describe('AdvisorService', () => {
       search as never,
       new LocationsService(),
       orders as never,
+      records as never,
+      new BuyerActionsService(prisma as never, supplierData as never),
     );
-    return { service, ai, search, orders };
+    return { service, ai, search, orders, prisma };
   }
 
   const messages = [
@@ -738,6 +786,169 @@ describe('AdvisorService', () => {
     await expect(
       service.rank(buyer, { lines: [{ product: '' }], ranking: 'cheapest' }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('"cancelá la de telas" la deja lista para confirmar, sin cancelar', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'cancel_request', request_hint: 'telas' }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.requestAction).toEqual({
+      kind: 'cancel_request',
+      requestId: 'req-telas',
+      title: 'Telas tubulares',
+      supplierName: null,
+      openQuotes: 2,
+    });
+    expect(result.reply).toContain(
+      '2 cotizaciones recibidas quedan rechazadas',
+    );
+  });
+
+  it('no ofrece cancelar una solicitud ya adjudicada', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'cancel_request', request_hint: 'big bags' }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.requestAction).toBeNull();
+    expect(result.reply).toContain('ya está adjudicada a Rafias del Sur');
+  });
+
+  it('"ya me llegó" confirma la recepción del pedido entregado', async () => {
+    const { service } = build(aiTurn({ intent: 'confirm_receipt' }));
+    const result = await service.turn(buyer, { messages });
+    expect(result.requestAction).toMatchObject({
+      kind: 'confirm_receipt',
+      requestId: 'req-bigbag',
+      supplierName: 'Rafias del Sur',
+    });
+  });
+
+  it('no confirma la recepción de un pedido que no se entregó', async () => {
+    const { service } = build(
+      aiTurn({ intent: 'confirm_receipt', request_hint: 'bolsas de papa' }),
+    );
+    const result = await service.turn(buyer, { messages });
+    expect(result.requestAction).toBeNull();
+    expect(result.reply).toContain('todavía no marcó');
+    expect(result.reply).toContain('en producción');
+  });
+
+  it('"repetí el pedido de big bags" copia los renglones del pedido anterior', async () => {
+    const { service, prisma } = build(
+      aiTurn({ intent: 'repeat_order', request_hint: 'big bags', lines: [] }),
+    );
+    prisma.request.findMany.mockResolvedValue([
+      {
+        id: 'old',
+        title: 'Big bags',
+        createdAt: new Date('2026-10-10T12:00:00Z'),
+        items: [
+          {
+            productName: 'Big bag 1000 kg',
+            category: 'Bolsas PP',
+            quantity: 200,
+            unit: 'unidades',
+            specifications:
+              'Familia: Bolsas PP\nMedida: 90x90x120; Gramaje: 160 g/m²\nCon valvula de descarga',
+          },
+        ],
+        awardedQuote: { supplierCompany: { name: 'Rafias del Sur' } },
+      },
+    ]);
+    const result = await service.turn(buyer, { messages });
+    expect(result.lines).toHaveLength(1);
+    expect(result.lines[0]).toMatchObject({
+      product: 'Big bag 1000 kg',
+      family: 'Bolsas PP',
+      quantity: 200,
+      specs: { Medida: '90x90x120', Gramaje: '160 g/m²' },
+      notes: 'Con valvula de descarga',
+    });
+    expect(result.reply).toContain('Rafias del Sur');
+  });
+
+  it('"cambiá la cantidad" no se ofrece si la solicitud ya tiene cotizaciones', async () => {
+    const { service, prisma } = build(
+      aiTurn({ intent: 'edit_request', edit_quantity: 8000 }),
+    );
+    prisma.request.findMany.mockResolvedValue([
+      {
+        id: 'r1',
+        title: 'Bolsas de papa',
+        createdAt: new Date(),
+        dueDate: null,
+        items: [
+          { id: 'i1', productName: 'Bolsa 20 kg', quantity: 5000, unit: 'u' },
+        ],
+        _count: { quotes: 2 },
+      },
+    ]);
+    const blocked = await service.turn(buyer, { messages });
+    expect(blocked.requestEdit).toBeNull();
+    expect(blocked.reply).toContain('ya recibió cotizaciones');
+
+    prisma.request.findMany.mockResolvedValue([
+      {
+        id: 'r1',
+        title: 'Bolsas de papa',
+        createdAt: new Date(),
+        dueDate: null,
+        items: [
+          { id: 'i1', productName: 'Bolsa 20 kg', quantity: 5000, unit: 'u' },
+        ],
+        _count: { quotes: 0 },
+      },
+    ]);
+    const ok = await service.turn(buyer, { messages });
+    expect(ok.requestEdit).toEqual({
+      requestId: 'r1',
+      title: 'Bolsas de papa',
+      items: [
+        {
+          requestItemId: 'i1',
+          product: 'Bolsa 20 kg',
+          from: 5000,
+          to: 8000,
+          unit: 'u',
+        },
+      ],
+      dueDate: null,
+    });
+  });
+
+  it('"calificá a Rafias del Sur con 5" deja la calificación lista', async () => {
+    const { service, prisma } = build(
+      aiTurn({
+        intent: 'rate_supplier',
+        supplier_name: 'rafias del sur',
+        rating_score: 5,
+      }),
+    );
+    prisma.quote.findMany.mockResolvedValue([
+      {
+        status: 'AWARDED',
+        supplierCompany: { id: 'rds', name: 'Rafias del Sur' },
+        request: { title: 'Big bags', createdAt: new Date(), items: [] },
+      },
+      {
+        status: 'REJECTED',
+        supplierCompany: { id: 'pn', name: 'Plasticos Norte' },
+        request: { title: 'Big bags', createdAt: new Date(), items: [] },
+      },
+    ]);
+    const result = await service.turn(buyer, { messages });
+    expect(result.rating).toMatchObject({ supplierCompanyId: 'rds', score: 5 });
+  });
+
+  it('"¿qué novedades tengo?" junta lo pendiente', async () => {
+    const { service, prisma } = build(aiTurn({ intent: 'summary' }));
+    prisma.request.findMany
+      .mockResolvedValueOnce(REQUESTS)
+      .mockResolvedValueOnce([]);
+    const result = await service.turn(buyer, { messages });
+    expect(result.reply).toContain('falta que confirmes la recepción');
+    expect(result.reply).toContain('cotizaciones');
   });
 
   it('normaliza los campos con los nombres de la ficha y conserva los demas', () => {

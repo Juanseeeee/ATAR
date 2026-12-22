@@ -20,10 +20,12 @@ function formatCurrency(value: number | null | undefined, currency = 'ARS') {
     return 'A consultar';
   }
 
+  // Precios unitarios chicos (US$ 0,125 la bolsa) no se redondean a 0.
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency,
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: Math.abs(value) < 10 ? 4 : Math.abs(value) < 1000 ? 2 : 0,
   }).format(value);
 }
 
@@ -360,7 +362,7 @@ export default function BuyerQuoteDetailPage() {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#1847ff]">Detalle de cotización</p>
-                <h1 className="mt-1 text-[24px] font-bold leading-tight tracking-[-0.03em] text-slate-950 lg:text-[30px]">{productName}</h1>
+                <h1 className="mt-1 break-words text-[22px] font-bold leading-tight tracking-[-0.03em] text-slate-950 sm:text-[24px] lg:text-[30px]">{productName}</h1>
                 <p className="mt-1 text-[13px] text-slate-600">
                   {request ? formatRequestCode(request.id) : '—'} · Creada el {formatDateTime(request?.createdAt)}
                 </p>
@@ -374,7 +376,7 @@ export default function BuyerQuoteDetailPage() {
             {/* ---------- Métricas ---------- */}
             <section data-tour="quote-metrics" className="grid gap-3 rounded-[12px] border border-slate-300 bg-white p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
               <MetricCard icon="users" label="Proveedor">
-                <p className="text-[17px] font-bold text-slate-950">{quote.supplierCompany?.name ?? 'Proveedor'}</p>
+                <p className="break-words text-[17px] font-bold text-slate-950">{quote.supplierCompany?.name ?? 'Proveedor'}</p>
                 {quote.supplierCompany?.city ? (
                   <p className="mt-1.5 text-[11px] text-slate-600">
                     {[quote.supplierCompany.city, quote.supplierCompany.country].filter(Boolean).join(', ')}
@@ -435,7 +437,7 @@ export default function BuyerQuoteDetailPage() {
 
             {/* ---------- Propuesta + chat ---------- */}
             <div className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_440px]">
-              <section className="rounded-[12px] border border-slate-300 bg-white p-5">
+              <section className="min-w-0 rounded-[12px] border border-slate-300 bg-white p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="text-[17px] font-bold tracking-[-0.02em] text-slate-950">Propuesta del proveedor</h2>
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-600">
@@ -472,10 +474,10 @@ export default function BuyerQuoteDetailPage() {
                         const subtotal =
                           !unavailable && qty != null && line.unitPrice != null ? line.unitPrice * qty : null;
                         return (
-                          <li key={line.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-[13px] even:bg-[#eef1f7]">
-                            <div className="min-w-0">
+                          <li key={line.id} className="flex items-start justify-between gap-3 px-3 py-2.5 text-[13px] even:bg-[#eef1f7] sm:px-4">
+                            <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
-                                <p className="truncate font-semibold text-slate-900">{reqItem?.productName ?? 'Producto'}</p>
+                                <p className="min-w-0 break-words font-semibold text-slate-900">{reqItem?.productName ?? 'Producto'}</p>
                                 {unavailable ? (
                                   <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-600">
                                     No disponible
@@ -590,7 +592,7 @@ export default function BuyerQuoteDetailPage() {
                   ) : null}
 
                   <Link
-                    className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                    className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-[13px] font-semibold text-slate-700 transition hover:bg-slate-50 sm:w-auto"
                     href={request ? `/dashboard/comprador/solicitudes/${request.id}` : '/dashboard/comprador/solicitudes'}
                   >
                     Ver solicitud completa
@@ -598,7 +600,7 @@ export default function BuyerQuoteDetailPage() {
 
                   {canAward ? (
                     <button
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1847ff] px-5 text-[13px] font-semibold text-white shadow-[0_14px_30px_rgba(24,71,255,0.24)] transition hover:bg-[#0f3ff5] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#1847ff] px-5 sm:w-auto text-[13px] font-semibold text-white shadow-[0_14px_30px_rgba(24,71,255,0.24)] transition hover:bg-[#0f3ff5] disabled:cursor-not-allowed disabled:opacity-60"
                       disabled={awarding}
                       onClick={() => void handleAward()}
                       type="button"
@@ -610,7 +612,7 @@ export default function BuyerQuoteDetailPage() {
                 </div>
               </section>
 
-              <section data-tour="quote-chat" className="flex h-[620px] flex-col overflow-hidden rounded-[12px] border border-slate-300 bg-white">
+              <section data-tour="quote-chat" className="flex h-[560px] min-w-0 flex-col sm:h-[620px] overflow-hidden rounded-[12px] border border-slate-300 bg-white">
                 <ConversationPanel
                   mode="quote"
                   quoteId={quote.id}
@@ -622,7 +624,7 @@ export default function BuyerQuoteDetailPage() {
 
             {/* ---------- Timeline + consejo ---------- */}
             <div data-tour="quote-timeline" className="grid gap-4 2xl:grid-cols-[minmax(0,1fr)_440px]">
-              <section className="rounded-[12px] border border-slate-300 bg-white p-5">
+              <section className="min-w-0 rounded-[12px] border border-slate-300 bg-white p-4 sm:p-5">
                 <h2 className="text-[17px] font-bold tracking-[-0.02em] text-slate-950">Estado de la cotización</h2>
 
                 <div className="mt-6 flex items-start">
@@ -650,13 +652,13 @@ export default function BuyerQuoteDetailPage() {
                       </span>
 
                       <p
-                        className={`mt-3 px-1 text-[12px] font-semibold ${
+                        className={`mt-3 px-0.5 text-[10.5px] font-semibold leading-tight sm:px-1 sm:text-[12px] ${
                           step.done ? 'text-slate-950' : 'text-slate-600'
                         }`}
                       >
                         {step.label}
                       </p>
-                      <p className="mt-1 text-[11px] text-slate-600">
+                      <p className="mt-1 text-[10px] text-slate-600 sm:text-[11px]">
                         {step.date ? formatDateTime(step.date) : '—'}
                       </p>
                     </div>
@@ -664,7 +666,7 @@ export default function BuyerQuoteDetailPage() {
                 </div>
               </section>
 
-              <section className="rounded-[12px] border border-[#dbe6ff] bg-[#dbe6ff] p-5">
+              <section className="min-w-0 rounded-[12px] border border-[#dbe6ff] bg-[#dbe6ff] p-4 sm:p-5">
                 <div className="flex items-start gap-2">
                   <span className="mt-0.5 text-[#1847ff]">
                     <Icon name="info" />
@@ -734,7 +736,7 @@ function MetricCard({
       >
         <Icon name={icon} />
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-[12px] font-medium text-slate-600">{label}</p>
         <div className="mt-0.5">{children}</div>
       </div>
@@ -753,10 +755,10 @@ function SpecRow({
 }) {
   return (
     <div
-      className={`flex items-start gap-4 px-4 py-2.5 text-[13px] ${index % 2 === 0 ? 'bg-slate-50/70' : 'bg-white'}`}
+      className={`flex flex-col gap-0.5 px-3 py-2.5 text-[13px] sm:flex-row sm:items-start sm:gap-4 sm:px-4 ${index % 2 === 0 ? 'bg-slate-50/70' : 'bg-white'}`}
     >
-      <dt className="w-44 shrink-0 text-slate-500">{label}</dt>
-      <dd className="min-w-0 flex-1 font-medium text-slate-900">{children}</dd>
+      <dt className="text-[12px] text-slate-500 sm:w-44 sm:shrink-0 sm:text-[13px]">{label}</dt>
+      <dd className="min-w-0 flex-1 break-words font-medium text-slate-900">{children}</dd>
     </div>
   );
 }

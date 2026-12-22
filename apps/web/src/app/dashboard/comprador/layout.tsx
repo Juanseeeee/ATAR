@@ -67,8 +67,11 @@ export default function BuyerDashboardLayout({ children }: { children: React.Rea
               // Todas las secciones usan el ancho completo de la columna, con el
               // mismo margen lateral que la barra superior.
               className={
-                isBuyerWizard || isBuyerRequestDetail || isBuyerSupplierDetail || isBuyerQuoteDetail
+                isBuyerWizard || isBuyerRequestDetail
                   ? 'w-full px-3 py-3 lg:px-4 xl:px-6'
+                  : isBuyerSupplierDetail || isBuyerQuoteDetail
+                    ? // Con barra inferior en mobile: que no tape los botones del final.
+                      'w-full px-3 pt-3 pb-24 lg:px-4 lg:pb-3 xl:px-6'
                   : 'w-full px-4 pt-4 pb-24 lg:pb-4 xl:px-6'
               }
             >

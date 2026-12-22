@@ -12,8 +12,11 @@ import BuyerAdvisor from '@/components/assistant/buyer-advisor';
  * ATARIA como primer mensaje.
  */
 function AdvisorWithQuery() {
-  const query = useSearchParams().get('q')?.trim() ?? '';
-  return <BuyerAdvisor initialQuery={query} />;
+  const params = useSearchParams();
+  const query = params.get('q')?.trim() ?? '';
+  // Un aviso de ATARIA ("¿Qué cotizaciones me llegaron para X?"): lo resuelve al abrir.
+  const ataria = params.get('ataria')?.trim().slice(0, 300) ?? '';
+  return <BuyerAdvisor atariaPrompt={ataria} initialQuery={query} />;
 }
 
 export default function BuyerHomePage() {

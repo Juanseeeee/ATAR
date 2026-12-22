@@ -1,7 +1,10 @@
 import type {
   ConversationRecord,
   QuoteRecord,
+  ReferencePriceRecord,
+  RepresentationRequestRecord,
   RequestRecord,
+  TeamMemberRecord,
   SellerAdvisorCommissionItem,
   SellerAdvisorTurnRecord,
   SellerCommissionsResponse,
@@ -9,6 +12,7 @@ import type {
   SellerDailySummaryRecord,
   SellerInterpretContext,
   SellerInterpretRecord,
+  SellerOrderUpdateRecord,
   SellerQuoteDraftRecord,
   SellerQuoteItemRecord,
   SellerRequestItemRecord,
@@ -34,6 +38,14 @@ export type SellerData = {
   commissions?: SellerCommissionsResponse | null;
   /** Solicitudes que cotizó desde ATARIA en esta sesión (todavía no recargadas). */
   sentRequestIds?: string[];
+  /** Dueño o gerente: asigna, paga comisiones, da de alta vendedores. */
+  isManager?: boolean;
+  /** Equipo de la empresa (solo el gerente lo ve). */
+  team?: TeamMemberRecord[] | null;
+  /** Precios de referencia del catálogo. */
+  prices?: ReferencePriceRecord[] | null;
+  /** Vendedores que pidieron representar a la empresa (pendientes). */
+  representation?: RepresentationRequestRecord[] | null;
 };
 
 const BASE = '/dashboard/proveedor';
@@ -428,7 +440,22 @@ function draftLines(request: RequestRecord): SellerQuoteDraftRecord['lines'] {
 }
 
 /** Las refs cortas que ve Claude (S1, C1, M1) y a qué id corresponde cada una. */
-export type SellerRefs = { requests: Record<string, string>; quotes: Record<string, string>; conversations: Record<string, string> };
+export type SellerRefs = {
+  requests: Record<string, string>;
+  quotes: Record<string, string>;
+  conversations: Record<string, string>;
+  clients: Record<string, string>;
+  prices: Record<string, string>;
+};
+
+/** Clientes con los que trabaja (de solicitudes, cotizaciones y chats), sin repetir. */
+function clientsOf(data: SellerData) {
+  const clients = new Map<string, string>();
+  for (const request of data.openRequests) clients.set(request.buyerCompanyId, request.buyerCompany?.name ?? 'Cliente');
+  for (const quote of data.myQuotes) if (quote.request) clients.set(quote.request.buyerCompanyId, quote.request.buyerCompany?.name ?? 'Cliente');
+  for (const conversation of data.conversations) if (conversation.buyerCompanyId) clients.set(conversation.buyerCompanyId, conversation.buyerCompanyName);
+  return [...clients.entries()].map(([id, name]) => ({ id, name }));
+}
 
 /** Primero las que falta cotizar (el mismo orden que la lista que ve el vendedor). */
 function requestsInOrder(data: SellerData) {
@@ -438,7 +465,7 @@ function requestsInOrder(data: SellerData) {
 
 /** Los datos del vendedor para ATARIA: cortos, con refs en vez de ids. */
 export function buildSellerContext(data: SellerData): { context: SellerInterpretContext; refs: SellerRefs } {
-  const refs: SellerRefs = { requests: {}, quotes: {}, conversations: {} };
+  const refs: SellerRefs = { requests: {}, quotes: {}, conversations: {}, clients: {}, prices: {} };
   const requests = requestsInOrder(data)
     .slice(0, 40)
     .map((request, index) => {
@@ -463,6 +490,12 @@ export function buildSellerContext(data: SellerData): { context: SellerInterpret
       title: (quote.request?.title ?? 'Cotización').slice(0, 200),
       buyer: (quote.request?.buyerCompany?.name ?? 'Cliente').slice(0, 200),
       status: quote.status.slice(0, 20),
+      currency: quote.currency || null,
+      validUntil: quote.validUntil ? quote.validUntil.slice(0, 10) : null,
+      order: quote.request?.order?.fulfillmentStatus ?? null,
+      lines: quoteDraftLines(quote)
+        .slice(0, 30)
+        .map((line, n) => ({ n: n + 1, product: line.product.slice(0, 200), price: line.unitPrice ?? null })),
     };
   });
   const conversations = data.conversations.slice(0, 30).map((conversation, index) => {
@@ -476,12 +509,200 @@ export function buildSellerContext(data: SellerData): { context: SellerInterpret
       lastMessage: conversation.lastMessage?.body?.slice(0, 300) ?? null,
     };
   });
-  const sellers = (data.commissions?.bySeller ?? []).map((seller) => (seller.name ?? '').slice(0, 120)).filter(Boolean).slice(0, 30);
-  return { context: { requests, quotes, conversations, sellers }, refs };
+  const sellers = [...new Set([...(data.team ?? []).map((member) => member.name), ...(data.commissions?.bySeller ?? []).map((seller) => seller.name ?? '')])]
+    .map((name) => name.slice(0, 120))
+    .filter(Boolean)
+    .slice(0, 30);
+  const clients = clientsOf(data)
+    .slice(0, 60)
+    .map((client, index) => {
+      const ref = `K${index + 1}`;
+      refs.clients[ref] = client.id;
+      return { ref, name: client.name.slice(0, 200) };
+    });
+  const prices = (data.prices ?? []).slice(0, 100).map((price, index) => {
+    const ref = `P${index + 1}`;
+    refs.prices[ref] = price.id;
+    return { ref, product: price.productName.slice(0, 200), price: price.unitPrice, currency: price.currency, unit: price.unit.slice(0, 40) };
+  });
+  const representation = (data.representation ?? []).map((item) => `${item.seller.firstName} ${item.seller.lastName}`.slice(0, 120)).slice(0, 30);
+  return { context: { requests, quotes, conversations, sellers, clients, prices, representation, manager: Boolean(data.isManager) }, refs };
 }
 
 function money(value: number, currency: string) {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value);
+}
+
+/** Renglones de una cotización enviada, con el precio que cargó el vendedor (neto). */
+function quoteDraftLines(quote: QuoteRecord): SellerQuoteDraftRecord['lines'] {
+  const byItem = new Map((quote.items ?? []).map((item) => [item.requestItemId, item]));
+  const requestItems = quote.request?.items?.length ? quote.request.items : (quote.items ?? []).map((item) => item.requestItem).filter((item) => item !== undefined);
+  return requestItems.map((item) => {
+    const quoted = byItem.get(item.id);
+    const price = quoted?.netUnitPrice ?? null;
+    return {
+      product: item.productName,
+      quantity: item.quantity ? `${item.quantity.toLocaleString('es-AR')} ${item.unit ?? 'u'}` : 'A definir',
+      unitPrice: quoted?.availability === 'UNAVAILABLE' ? null : price,
+      currency: quote.currency || 'ARS',
+      requestItemId: item.id,
+      unavailable: quoted?.availability === 'UNAVAILABLE',
+      alternative: quoted?.availability === 'ALTERNATIVE',
+      note: quoted?.note ?? null,
+    };
+  });
+}
+
+/** La cotización como está hoy, lista para modificar y volver a mandar. */
+function draftFromQuote(quote: QuoteRecord): SellerQuoteDraftRecord {
+  return {
+    requestId: quote.requestId,
+    title: quote.request?.title ?? 'Cotización',
+    buyerCompanyName: quote.request?.buyerCompany?.name ?? 'Cliente',
+    lines: quoteDraftLines(quote),
+    leadTimeDays: quote.leadTimeDays,
+    notes: quote.technicalComment,
+    paymentTerms: quote.paymentTerms,
+    validUntil: quote.validUntil ? quote.validUntil.slice(0, 10) : null,
+    minimumOrder: quote.minimumOrder,
+    alreadyQuoted: true,
+  };
+}
+
+function dateLabel(value: string) {
+  const [year, month, day] = value.slice(0, 10).split('-');
+  return day && month && year ? `${day}/${month}/${year}` : value;
+}
+
+/** Aplica lo que dictó el vendedor sobre un borrador y devuelve qué cambió. */
+function applyDictated(draft: SellerQuoteDraftRecord, said: SellerInterpretRecord['draft']) {
+  const changes: string[] = [];
+  const currency = said.currency ?? draft.lines[0]?.currency ?? 'ARS';
+  const lines = draft.lines.map((line, index) => {
+    const price = said.prices.find((item) => item.line === index + 1);
+    const next = { ...line, currency };
+    if (price?.unavailable) {
+      if (!line.unavailable) changes.push(`${line.product}: no lo tenemos`);
+      return { ...next, unitPrice: null, unavailable: true, alternative: false };
+    }
+    if (price?.unit_price != null) {
+      if (price.unit_price !== line.unitPrice) changes.push(`${line.product} a ${money(price.unit_price, currency)}`);
+      return { ...next, unitPrice: price.unit_price, unavailable: false };
+    }
+    return next;
+  });
+  if (draft.lines[0] && currency !== draft.lines[0].currency) changes.push(`moneda: ${currency}`);
+  const leadTimeDays = said.lead_time_days ?? draft.leadTimeDays ?? null;
+  if (said.lead_time_days != null && said.lead_time_days !== draft.leadTimeDays) changes.push(`entrega en ${said.lead_time_days} días`);
+  const paymentTerms = said.payment_terms?.trim() || draft.paymentTerms || null;
+  if (said.payment_terms?.trim() && said.payment_terms.trim() !== draft.paymentTerms) changes.push(`pago: ${said.payment_terms.trim()}`);
+  const validDate = said.valid_until && /^\d{4}-\d{2}-\d{2}$/.test(said.valid_until) ? said.valid_until : null;
+  const validUntil = validDate ?? draft.validUntil ?? null;
+  if (validDate && validDate !== draft.validUntil) changes.push(`vale hasta el ${dateLabel(validDate)}`);
+  const minimumOrder = said.minimum_order ?? draft.minimumOrder ?? null;
+  if (said.minimum_order != null && said.minimum_order !== draft.minimumOrder) changes.push(`pedido mínimo: ${said.minimum_order.toLocaleString('es-AR')}`);
+  const notes = said.notes.trim() || draft.notes || null;
+  if (said.notes.trim() && said.notes.trim() !== draft.notes) changes.push(`comentario: ${said.notes.trim()}`);
+  return { draft: { ...draft, lines, leadTimeDays, paymentTerms, validUntil, minimumOrder, notes }, changes };
+}
+
+const QUOTE_OPEN = ['PUBLISHED', 'REVIEWING'];
+
+/** "Bajale el precio a la de Escobar", "cambiale el plazo a 15 días": la cotización enviada, modificada. */
+function updateTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const id = ai.quote_ref ? refs.quotes[ai.quote_ref] : undefined;
+  const open = data.myQuotes.filter((quote) => quote.status === 'SUBMITTED');
+  const quote = data.myQuotes.find((item) => item.id === id) ?? (open.length === 1 ? open[0] : undefined);
+  if (!quote) {
+    const items = open.slice(0, 8).map(quoteItem);
+    return {
+      intent: 'update_quote',
+      reply: items.length ? '¿Qué cotización querés cambiar? Decime el cliente o el producto, y qué le cambio.' : 'No tenés cotizaciones enviadas esperando respuesta para modificar.',
+      cards: items.length ? [{ kind: 'quotes', items }] : [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const buyer = quote.request?.buyerCompany?.name ?? 'el cliente';
+  if (quote.status !== 'SUBMITTED' || !QUOTE_OPEN.includes(quote.request?.status ?? '')) {
+    const why =
+      quote.status === 'AWARDED'
+        ? `${buyer} ya la aceptó, así que no se puede modificar. Si hay que cambiar algo, hablalo con el cliente por el chat.`
+        : quote.status === 'REJECTED'
+          ? `Esa cotización ya quedó rechazada (el cliente eligió otra o canceló la solicitud), no se puede modificar.`
+          : `La solicitud de ${buyer} ya está cerrada, no se puede modificar la cotización.`;
+    return { intent: 'update_quote', reply: why, cards: [{ kind: 'quotes', items: [quoteItem(quote)] }], suggestions: ['Cotizaciones para seguir'] };
+  }
+  const { draft, changes } = applyDictated(draftFromQuote(quote), ai.draft);
+  const reply = changes.length
+    ? `Te dejo la cotización para ${buyer} con los cambios: ${changes.join(', ')}. Lo demás queda igual. Revisala y tocá Actualizar cotización.`
+    : `Te dejo la cotización para ${buyer} como está. Decime qué le cambio, o cambialo acá y tocá Actualizar cotización.`;
+  return { intent: 'update_quote', reply, cards: [{ kind: 'quote_draft', draft: { ...draft, changes } }], suggestions: [] };
+}
+
+const FULFILLMENT_STEPS: { action: SellerOrderUpdateRecord['steps'][number]; from: string; to: string; label: string }[] = [
+  { action: 'CONFIRM_ORDER', from: 'ISSUED', to: 'CONFIRMED', label: 'confirmado' },
+  { action: 'START_PRODUCTION', from: 'CONFIRMED', to: 'IN_PRODUCTION', label: 'en producción' },
+  { action: 'MARK_DISPATCHED', from: 'IN_PRODUCTION', to: 'DISPATCHED', label: 'despachado' },
+  { action: 'MARK_DELIVERED', from: 'DISPATCHED', to: 'DELIVERED', label: 'entregado' },
+];
+
+export function fulfillmentLabel(status: string) {
+  if (status === 'ISSUED') return 'con la orden sin confirmar';
+  return FULFILLMENT_STEPS.find((step) => step.to === status)?.label ?? status;
+}
+
+/** "Marcá despachado el pedido de Escobar": la orden, lista para avanzar con un toque. */
+function orderTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const id = ai.quote_ref ? refs.quotes[ai.quote_ref] : undefined;
+  const active = data.myQuotes.filter((quote) => quote.status === 'AWARDED' && quote.request?.order && quote.request.order.fulfillmentStatus !== 'DELIVERED');
+  const quote = data.myQuotes.find((item) => item.id === id) ?? (active.length === 1 ? active[0] : undefined);
+  if (!quote) {
+    const items = active.slice(0, 8).map(quoteItem);
+    return {
+      intent: 'advance_order',
+      reply: items.length ? '¿Qué pedido querés actualizar? Decime el cliente o el producto.' : 'No tenés órdenes de compra en curso para actualizar.',
+      cards: items.length ? [{ kind: 'quotes', items }] : [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const buyer = quote.request?.buyerCompany?.name ?? 'el cliente';
+  const order = quote.request?.order;
+  if (quote.status !== 'AWARDED') {
+    return { intent: 'advance_order', reply: `Ese pedido todavía no es tuyo: ${buyer} no aceptó la cotización.`, cards: [{ kind: 'quotes', items: [quoteItem(quote)] }], suggestions: ['Cotizaciones para seguir'] };
+  }
+  if (!order || quote.request?.status !== 'ORDER_ISSUED') {
+    return {
+      intent: 'advance_order',
+      reply: quote.request?.status === 'COMPLETED' ? `Ese pedido ya está cerrado: ${buyer} confirmó la recepción.` : `Todavía falta que ${buyer} emita la orden de compra. Te aviso apenas llegue.`,
+      cards: [{ kind: 'quotes', items: [quoteItem(quote)] }],
+      suggestions: ['Cotizaciones para seguir'],
+    };
+  }
+  const current = order.fulfillmentStatus;
+  const from = FULFILLMENT_STEPS.findIndex((step) => step.from === current);
+  const target = ai.order_action ? FULFILLMENT_STEPS.findIndex((step) => step.action === ai.order_action) : from;
+  if (from === -1) {
+    return { intent: 'advance_order', reply: `El pedido de ${buyer} ya está entregado. Falta que el cliente confirme la recepción.`, cards: [], suggestions: HELP_SUGGESTIONS };
+  }
+  if (target < from) {
+    return { intent: 'advance_order', reply: `El pedido de ${buyer} ya está ${fulfillmentLabel(current)}.`, cards: [], suggestions: HELP_SUGGESTIONS };
+  }
+  const steps = FULFILLMENT_STEPS.slice(from, target + 1);
+  const card: SellerOrderUpdateRecord = {
+    requestId: quote.requestId,
+    title: quote.request?.title ?? 'Pedido',
+    buyerCompanyName: buyer,
+    current,
+    steps: steps.map((step) => step.action),
+  };
+  const last = steps[steps.length - 1];
+  const skipped = steps.length > 1 ? ` (antes lo paso por ${steps.slice(0, -1).map((step) => step.label).join(' y ')}, porque estaba ${fulfillmentLabel(current)})` : '';
+  return {
+    intent: 'advance_order',
+    reply: `Te dejo el pedido de ${buyer} listo para marcarlo ${last.label}${skipped}. Tocá Confirmar y le aviso al cliente.`,
+    cards: [{ kind: 'order_update', order: card }],
+    suggestions: [],
+  };
 }
 
 /** Borrador con lo que dictó el vendedor (precios por renglón, plazo, condiciones). */
@@ -500,24 +721,21 @@ function draftTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs
       suggestions: HELP_SUGGESTIONS,
     };
   }
-  const lines = draftLines(target).map((line, index) => {
-    const said = ai.draft.prices.find((price) => price.line === index + 1);
-    return {
-      ...line,
-      currency: ai.draft.currency,
-      unitPrice: said?.unavailable ? null : (said?.unit_price ?? null),
-      unavailable: said?.unavailable ?? false,
-    };
-  });
-  const draft: SellerQuoteDraftRecord = {
-    requestId: target.id,
-    title: target.title,
-    buyerCompanyName: target.buyerCompany?.name ?? 'Cliente',
-    lines,
-    leadTimeDays: ai.draft.lead_time_days,
-    notes: ai.draft.notes || null,
-    alreadyQuoted: quoted(data, target.id),
-  };
+  // Si ya la cotizó, parte de lo que mandó (así no se pierden las condiciones).
+  const sent = data.myQuotes.find((quote) => quote.requestId === target.id && quote.status === 'SUBMITTED');
+  const base: SellerQuoteDraftRecord = sent
+    ? draftFromQuote(sent)
+    : {
+        requestId: target.id,
+        title: target.title,
+        buyerCompanyName: target.buyerCompany?.name ?? 'Cliente',
+        lines: draftLines(target),
+        leadTimeDays: null,
+        notes: null,
+        alreadyQuoted: quoted(data, target.id),
+      };
+  const { draft } = applyDictated(base, ai.draft);
+  const lines = draft.lines;
   const priced = lines.filter((line) => line.unitPrice);
   const missing = lines.filter((line) => !line.unitPrice && !line.unavailable);
   const buyer = draft.buyerCompanyName;
@@ -535,6 +753,251 @@ function draftTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs
   return { intent: 'draft_quote', reply, cards: [{ kind: 'quote_draft', draft }], suggestions: [] };
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+
+/** Enviadas que vencen en los próximos 7 días (las más próximas primero). */
+function expiringQuotes(data: SellerData) {
+  const now = Date.now();
+  return data.myQuotes
+    .filter((quote) => quote.status === 'SUBMITTED' && quote.validUntil)
+    .filter((quote) => {
+      const until = new Date(quote.validUntil!).getTime();
+      return until >= now - DAY && until <= now + 7 * DAY;
+    })
+    .sort((a, b) => new Date(a.validUntil!).getTime() - new Date(b.validUntil!).getTime());
+}
+
+function findQuote(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs) {
+  const id = ai.quote_ref ? refs.quotes[ai.quote_ref] : undefined;
+  return data.myQuotes.find((quote) => quote.id === id);
+}
+
+/** El miembro del equipo que nombró ("Juan", "Ana Gómez"). */
+function findMember(name: string | null | undefined, team: TeamMemberRecord[]) {
+  const words = normalize(name ?? '').split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+  if (!words.length) return undefined;
+  return team.find((member) => {
+    const parts = normalize(member.name).split(/\s+/);
+    return words.every((word) => parts.some((part) => part.startsWith(word)));
+  }) ?? team.find((member) => normalize(member.name).split(/\s+/).some((part) => words.includes(part)));
+}
+
+const MANAGER_ONLY = 'Eso lo puede hacer solo el dueño o gerente de la empresa.';
+
+/** "Recordale a Escobar que la oferta vence el viernes": mensaje listo para mandar por el chat. */
+function followUpTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const waiting = data.myQuotes.filter((quote) => quote.status === 'SUBMITTED');
+  const quote = findQuote(ai, data, refs) ?? (waiting.length === 1 ? waiting[0] : undefined);
+  if (!quote) {
+    const items = (expiringQuotes(data).length ? expiringQuotes(data) : waiting).slice(0, 8).map(quoteItem);
+    return {
+      intent: 'follow_up',
+      reply: items.length ? '¿A qué cliente le escribo? Decime cuál de estas cotizaciones.' : 'No tenés cotizaciones esperando respuesta para hacerles seguimiento.',
+      cards: items.length ? [{ kind: 'quotes', items }] : [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const buyer = quote.request?.buyerCompany?.name ?? 'el cliente';
+  const title = quote.request?.title ?? 'la cotización';
+  const until = quote.validUntil ? ` La oferta vale hasta el ${new Date(quote.validUntil).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', timeZone: 'UTC' })}.` : '';
+  const message = ai.reply_text?.trim() || `Hola, ¿cómo están? Les escribo por la cotización de «${title}».${until} ¿Pudieron verla? Quedo atento por cualquier duda o ajuste.`;
+  return {
+    intent: 'follow_up',
+    reply: `Te dejé el mensaje para ${buyer}. Revisalo y tocá Enviar: le llega por el chat de la cotización.`,
+    cards: [{ kind: 'follow_up', followUp: { quoteId: quote.id, requestId: quote.requestId, title, buyerCompanyName: buyer, message } }],
+    suggestions: ['¿Qué cotizaciones vencen esta semana?'],
+  };
+}
+
+/** "Pasame el PDF de la cotización de Escobar": el documento para abrir. */
+function documentTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const quote = findQuote(ai, data, refs);
+  const requestId = ai.draft.request_ref ? refs.requests[ai.draft.request_ref] : undefined;
+  const request = data.openRequests.find((item) => item.id === requestId);
+  const kind = ai.doc_kind ?? (quote ? (quote.request?.order ? 'order' : 'quote') : request ? 'request' : null);
+  if (kind === 'order' && quote && !quote.request?.order) {
+    return { intent: 'get_document', reply: `${quote.request?.buyerCompany?.name ?? 'El cliente'} todavía no emitió la orden de compra.`, cards: [], suggestions: HELP_SUGGESTIONS };
+  }
+  if ((kind === 'quote' || kind === 'order') && quote) {
+    const buyer = quote.request?.buyerCompany?.name ?? 'el cliente';
+    return {
+      intent: 'get_document',
+      reply: `Te dejo ${kind === 'order' ? 'la orden de compra' : 'la cotización'} de ${buyer} para abrir o descargar en PDF.`,
+      cards: [{ kind: 'document', document: { kind, id: kind === 'order' ? quote.requestId : quote.id, title: quote.request?.title ?? 'Pedido', label: kind === 'order' ? `Orden de compra${quote.request?.order?.orderNumber ? ` ${quote.request.order.orderNumber}` : ''}` : `Cotización para ${buyer}` } }],
+      suggestions: [],
+    };
+  }
+  const target = request ?? (quote?.request as RequestRecord | undefined);
+  if (target) {
+    return {
+      intent: 'get_document',
+      reply: `Te dejo la solicitud de ${target.buyerCompany?.name ?? 'el cliente'} en PDF.`,
+      cards: [{ kind: 'document', document: { kind: 'request', id: target.id, title: target.title, label: 'Solicitud de pedido' } }],
+      suggestions: [],
+    };
+  }
+  return { intent: 'get_document', reply: '¿De qué cliente o pedido querés el PDF?', cards: [], suggestions: HELP_SUGGESTIONS };
+}
+
+/** "Anotá que Agro Sur compra fuerte en marzo" (la lectura la responde el servidor). */
+function noteTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const id = ai.client_ref ? refs.clients[ai.client_ref] : undefined;
+  const client = clientsOf(data).find((item) => item.id === id);
+  if (!client) {
+    return { intent: 'client_note', reply: '¿De qué cliente? Decime el nombre de la empresa.', cards: [], suggestions: ['Mis clientes'] };
+  }
+  if (!ai.note_text?.trim()) {
+    return {
+      intent: 'client_note',
+      reply: ai.answer?.trim() || `No pude leer lo que tenés anotado de ${client.name}. Miralo en Clientes.`,
+      cards: [],
+      suggestions: [`Anotá algo de ${client.name}`],
+    };
+  }
+  return {
+    intent: 'client_note',
+    reply: `Te dejo la nota para ${client.name}. Revisala y tocá Guardar.`,
+    cards: [{ kind: 'note', note: { buyerCompanyId: client.id, buyerCompanyName: client.name, text: ai.note_text.trim() } }],
+    suggestions: [],
+  };
+}
+
+/** "Ya le pagué a Juan lo de noviembre": sus comisiones pendientes, para marcarlas pagadas. */
+function payTurn(ai: SellerInterpretRecord, data: SellerData): SellerAdvisorTurnRecord {
+  const commissions = data.commissions;
+  if (!commissions?.canManage) return { intent: 'pay_commissions', reply: MANAGER_ONLY, cards: [], suggestions: HELP_SUGGESTIONS };
+  const seller = findSeller(normalize(ai.seller_name ?? ''), commissions.bySeller);
+  if (!seller) {
+    return {
+      intent: 'pay_commissions',
+      reply: `¿A qué vendedor le pagaste? ${commissions.bySeller.length ? `Tenés a ${commissions.bySeller.map((item) => item.name ?? 'Vendedor').join(', ')}.` : ''}`.trim(),
+      cards: [],
+      suggestions: HELP_SUGGESTIONS,
+    };
+  }
+  const month = ai.commission_month && /^\d{4}-\d{2}$/.test(ai.commission_month) ? ai.commission_month : null;
+  const pending = commissions.items.filter(
+    (item) => item.status === 'PENDING' && item.seller.id === seller.sellerUserId && (!month || item.createdAt.slice(0, 7) === month),
+  );
+  const name = seller.name ?? 'ese vendedor';
+  if (!pending.length) {
+    return { intent: 'pay_commissions', reply: `No le debés comisiones a ${name}${month ? ' de ese mes' : ''}.`, cards: [], suggestions: HELP_SUGGESTIONS };
+  }
+  const totals: Record<string, number> = {};
+  for (const item of pending) totals[item.currency] = (totals[item.currency] ?? 0) + item.amount;
+  const totalLabel = totalsLabel(totals);
+  return {
+    intent: 'pay_commissions',
+    reply: `Te dejo ${plural(pending.length, 'comisión', 'comisiones')} de ${name} por ${totalLabel} para marcar como pagadas. Revisalas y tocá Confirmar.`,
+    cards: [
+      {
+        kind: 'pay_commissions',
+        pay: {
+          sellerName: name,
+          totalLabel,
+          items: pending.map((item) => ({ id: item.id, title: item.request.title, buyerCompanyName: item.buyerCompany?.name ?? null, amountLabel: money(item.amount, item.currency), createdAt: item.createdAt })),
+        },
+      },
+    ],
+    suggestions: [],
+  };
+}
+
+/** "Pasale la de Agro Sur a Juan": la asignación lista para confirmar. */
+function assignTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  if (!data.isManager) return { intent: 'assign_request', reply: MANAGER_ONLY, cards: [], suggestions: HELP_SUGGESTIONS };
+  const id = ai.assign_request_ref ? refs.requests[ai.assign_request_ref] : undefined;
+  const request = data.openRequests.find((item) => item.id === id);
+  if (!request) return { intent: 'assign_request', reply: '¿Qué solicitud querés asignar? Decime el cliente o el producto.', cards: [], suggestions: ['¿Qué solicitudes tengo sin cotizar?'] };
+  const team = (data.team ?? []).filter((member) => member.status === 'ACTIVE');
+  const member = findMember(ai.seller_name, team);
+  if (!member) {
+    return {
+      intent: 'assign_request',
+      reply: `¿A quién se la asigno? ${team.length ? `En tu equipo están ${team.map((item) => item.name).join(', ')}.` : 'Todavía no tenés vendedores: podés darlos de alta desde acá.'}`,
+      cards: [],
+      suggestions: [],
+    };
+  }
+  return {
+    intent: 'assign_request',
+    reply: `Te dejo «${request.title}» lista para asignarle a ${member.name}. Tocá Asignar y le aviso.`,
+    cards: [{ kind: 'assign', assign: { requestId: request.id, title: request.title, buyerCompanyName: request.buyerCompany?.name ?? 'Cliente', sellerUserId: member.id, sellerName: member.name } }],
+    suggestions: [],
+  };
+}
+
+/** "Dá de alta a Juan Pérez, juan@…": el formulario completo, listo para invitar. */
+function inviteTurn(ai: SellerInterpretRecord, data: SellerData): SellerAdvisorTurnRecord {
+  if (!data.isManager) return { intent: 'invite_seller', reply: MANAGER_ONLY, cards: [], suggestions: HELP_SUGGESTIONS };
+  const invite = { firstName: ai.invite?.first_name?.trim() ?? '', lastName: ai.invite?.last_name?.trim() ?? '', email: ai.invite?.email?.trim().toLowerCase() ?? '' };
+  const missing = [!invite.firstName && 'el nombre', !invite.lastName && 'el apellido', !invite.email && 'el email'].filter(Boolean);
+  return {
+    intent: 'invite_seller',
+    reply: missing.length
+      ? `Te dejo el alta lista; falta ${missing.join(' y ')}. Completalo acá o decímelo, y tocá Invitar.`
+      : `Te dejo lista el alta de ${invite.firstName} ${invite.lastName}. Al tocar Invitar le llega un link a ${invite.email} para elegir su contraseña.`,
+    cards: [{ kind: 'invite', invite }],
+    suggestions: [],
+  };
+}
+
+/** "¿Quién pidió representarnos?" / "aceptá a Carla". */
+function representationTurn(ai: SellerInterpretRecord, data: SellerData): SellerAdvisorTurnRecord {
+  if (!data.isManager) return { intent: 'representation', reply: MANAGER_ONLY, cards: [], suggestions: HELP_SUGGESTIONS };
+  const items = (data.representation ?? []).map((item) => ({
+    id: item.id,
+    sellerName: `${item.seller.firstName} ${item.seller.lastName}`.trim(),
+    email: item.seller.email,
+    message: item.message,
+    createdAt: item.createdAt,
+  }));
+  if (!items.length) return { intent: 'representation', reply: 'No tenés pedidos de representación pendientes.', cards: [], suggestions: HELP_SUGGESTIONS };
+  const words = normalize(ai.seller_name ?? '').split(/[^a-z0-9]+/).filter((word) => word.length > 2);
+  const named = words.length ? items.find((item) => words.every((word) => normalize(item.sellerName).includes(word))) : undefined;
+  const action = ai.representation_action === 'accept' || ai.representation_action === 'reject' ? ai.representation_action : null;
+  const highlight = named ?? (action && items.length === 1 ? items[0] : undefined);
+  const reply = highlight && action
+    ? `Te dejo lista la respuesta para ${highlight.sellerName}: tocá ${action === 'accept' ? 'Aceptar' : 'Rechazar'} para confirmar.`
+    : `Tenés ${plural(items.length, 'pedido', 'pedidos')} de vendedores que quieren representar a tu empresa. Aceptalos o rechazalos acá.`;
+  return { intent: 'representation', reply, cards: [{ kind: 'representation', representation: { items, highlightId: highlight?.id ?? null, action } }], suggestions: [] };
+}
+
+/** "Subí la tela tubular a 1.200": el precio de referencia, listo para actualizar. */
+function priceTurn(ai: SellerInterpretRecord, data: SellerData, refs: SellerRefs): SellerAdvisorTurnRecord {
+  const prices = data.prices ?? [];
+  const id = ai.price?.ref ? refs.prices[ai.price.ref] : undefined;
+  const words = normalize(ai.price?.product ?? '').split(/[^a-z0-9]+/).filter((word) => word.length > 1);
+  const price =
+    prices.find((item) => item.id === id) ??
+    (words.length ? prices.find((item) => words.every((word) => normalize(item.productName).includes(word))) : undefined);
+  if (!price) {
+    return {
+      intent: 'update_price',
+      reply: ai.price?.product
+        ? `No tenés "${ai.price.product}" en tus precios de referencia. Cargalo desde Precios y después lo actualizás hablando.`
+        : '¿Qué precio querés cambiar? Decime el producto y el precio nuevo.',
+      cards: [],
+      suggestions: [],
+    };
+  }
+  if (!ai.price?.unit_price || ai.price.unit_price <= 0) {
+    return { intent: 'update_price', reply: `${price.productName} está a ${money(price.unitPrice, price.currency)} por ${price.unit}. ¿A cuánto lo paso?`, cards: [], suggestions: [] };
+  }
+  const currency = ai.price.currency ?? price.currency;
+  return {
+    intent: 'update_price',
+    reply: `Te dejo ${price.productName} a ${money(ai.price.unit_price, currency)} por ${price.unit} (antes ${money(price.unitPrice, price.currency)}). Tocá Actualizar para confirmar.`,
+    cards: [{ kind: 'price_update', priceUpdate: { price, to: ai.price.unit_price, currency } }],
+    suggestions: [],
+  };
+}
+
+/** Respuestas que arma el servidor con los datos (números, reseñas, facturación). */
+function answerTurn(ai: SellerInterpretRecord, fallback: string): SellerAdvisorTurnRecord {
+  return { intent: ai.intent, reply: ai.answer?.trim() || fallback, cards: [], suggestions: HELP_SUGGESTIONS };
+}
+
 /** Respuesta y tarjetas a partir de lo que entendió Claude, con los datos reales. */
 export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, firstName: string, refs: SellerRefs): SellerAdvisorTurnRecord {
   switch (ai.intent) {
@@ -548,6 +1011,49 @@ export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, fi
       return commissionsTurn(normalize(ai.seller_name ?? ''), data);
     case 'draft_quote':
       return draftTurn(ai, data, refs);
+    case 'update_quote':
+      return updateTurn(ai, data, refs);
+    case 'advance_order':
+      return orderTurn(ai, data, refs);
+    case 'follow_up':
+      return followUpTurn(ai, data, refs);
+    case 'get_document':
+      return documentTurn(ai, data, refs);
+    case 'client_note':
+      return noteTurn(ai, data, refs);
+    case 'pay_commissions':
+      return payTurn(ai, data);
+    case 'assign_request':
+      return assignTurn(ai, data, refs);
+    case 'invite_seller':
+      return inviteTurn(ai, data);
+    case 'representation':
+      return representationTurn(ai, data);
+    case 'update_price':
+      return priceTurn(ai, data, refs);
+    case 'my_numbers':
+      return answerTurn(ai, 'No pude leer tus números ahora. Miralos en Reportes.');
+    case 'reviews':
+      return answerTurn(ai, 'No pude leer tus calificaciones ahora. Miralas en Reseñas.');
+    case 'billing':
+      return answerTurn(ai, 'No pude leer la facturación ahora. Mirala en Facturación.');
+    case 'ask_about': {
+      // La respuesta la arma el servidor con los datos completos; abajo, la tarjeta de lo que habló.
+      const ref = ai.about_ref ?? '';
+      const quote = refs.quotes[ref] ? data.myQuotes.find((item) => item.id === refs.quotes[ref]) : undefined;
+      const request = refs.requests[ref] ? data.openRequests.find((item) => item.id === refs.requests[ref]) : undefined;
+      const cards: SellerAdvisorTurnRecord['cards'] = quote
+        ? [{ kind: 'quotes', items: [quoteItem(quote)] }]
+        : request
+          ? [{ kind: 'requests', items: [requestItem(data, request)] }]
+          : [];
+      return {
+        intent: 'ask_about',
+        reply: ai.answer?.trim() || (ref ? 'No pude leer esos datos ahora. Abrí la tarjeta para ver el detalle completo.' : '¿De qué solicitud o cotización me hablás? Decime el cliente o el producto.'),
+        cards,
+        suggestions: ['¿Qué solicitudes tengo sin cotizar?', '¿Qué cotizaciones tengo esperando respuesta?'],
+      };
+    }
     case 'reply_message': {
       const id = ai.conversation_ref ? refs.conversations[ai.conversation_ref] : undefined;
       const target = data.conversations.find((conversation) => conversation.id === id) ?? (unread(data).length === 1 ? unread(data)[0] : undefined);
@@ -560,6 +1066,17 @@ export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, fi
       };
     }
     case 'list_quotes': {
+      if (ai.quote_filter === 'expiring') {
+        const expiring = expiringQuotes(data);
+        return {
+          intent: 'list_quotes',
+          reply: expiring.length
+            ? `Tenés ${plural(expiring.length, 'cotización que vence', 'cotizaciones que vencen')} en los próximos 7 días. ¿Le escribo a alguno para hacer seguimiento?`
+            : 'No tenés cotizaciones que venzan en los próximos 7 días.',
+          cards: expiring.length ? [{ kind: 'quotes', items: expiring.slice(0, 8).map(quoteItem) }] : [],
+          suggestions: expiring.length ? [`Escribile a ${expiring[0].request?.buyerCompany?.name ?? 'ese cliente'} por la cotización`] : HELP_SUGGESTIONS,
+        };
+      }
       const status = ai.quote_filter === 'waiting' ? 'SUBMITTED' : ai.quote_filter === 'awarded' ? 'AWARDED' : null;
       const all = status ? data.myQuotes.filter((quote) => quote.status === status) : data.myQuotes;
       const items = all.slice(0, 8).map(quoteItem);
@@ -609,7 +1126,7 @@ export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, fi
     default:
       return {
         intent: ai.intent,
-        reply: ai.reply.trim() || 'Puedo mostrarte las solicitudes sin cotizar, armarte y mandar cotizaciones, responder mensajes y ver tus comisiones. ¿Qué necesitás?',
+        reply: ai.reply.trim() || 'Puedo mostrarte las solicitudes sin cotizar, armarte y mandar cotizaciones, cambiar una que ya mandaste, actualizar el estado de tus pedidos, responder mensajes y ver tus comisiones. ¿Qué necesitás?',
         cards: [],
         suggestions: HELP_SUGGESTIONS,
       };

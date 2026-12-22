@@ -86,8 +86,12 @@ export class AssistantController {
   /** ATARIA de ventas: que quiere el vendedor y con que datos (las tarjetas las arma la pantalla). */
   @Post('seller/interpret')
   @HttpCode(200)
-  sellerInterpret(@CurrentUser() user: AuthUser, @Body() dto: SellerInterpretDto) {
-    return this.sellerAdvisor.interpret(user, dto);
+  sellerInterpret(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SellerInterpretDto,
+    @ActiveCompanyId() activeCompanyId?: string,
+  ) {
+    return this.sellerAdvisor.interpret(user, dto, activeCompanyId);
   }
 
   @Post('transcribe')

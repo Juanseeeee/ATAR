@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import PushOptIn from '@/components/notifications/push-opt-in';
-import { atarApi, type NotificationRecord } from '@/lib/atar-api';
+import { atarApi, notificationAtariaHref, type NotificationRecord } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
 import { useBuyerDashboardData } from '@/lib/dashboard-hooks';
 
@@ -179,11 +179,18 @@ export default function BuyerNotificationsPage() {
                   <p className="mt-1 text-sm text-slate-500">
                     {notification.detail ?? 'Nueva novedad comercial disponible.'}
                   </p>
-                  {notification.href ? (
-                    <Link className="mt-3 inline-flex text-sm font-semibold text-indigo-700 hover:text-indigo-800" href={notification.href}>
-                      {notification.type === 'NEW_MESSAGE' ? 'Ver mensaje' : 'Ver detalle'}
-                    </Link>
-                  ) : null}
+                  <span className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+                    {notificationAtariaHref(notification) ? (
+                      <Link className="inline-flex text-sm font-semibold text-[#1f5bff] hover:underline" href={notificationAtariaHref(notification)!}>
+                        Resolver con ATARIA
+                      </Link>
+                    ) : null}
+                    {notification.href ? (
+                      <Link className="inline-flex text-sm font-semibold text-indigo-700 hover:text-indigo-800" href={notification.href}>
+                        {notification.type === 'NEW_MESSAGE' ? 'Ver mensaje' : 'Ver detalle'}
+                      </Link>
+                    ) : null}
+                  </span>
                 </div>
                 <span className="text-xs text-slate-400">{formatRelative(notification.createdAt)}</span>
               </article>
