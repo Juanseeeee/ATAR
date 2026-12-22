@@ -1,4 +1,6 @@
 const bcrypt = require('bcrypt');
+const { backfillTraceCodes } = require('./backfill-trace-codes');
+const { migrateLegacyOperations } = require('./migrate-legacy-operations');
 const {
   PrismaClient,
   CompanyType,
@@ -896,6 +898,10 @@ async function main() {
     },
     update: {},
   });
+
+  // Codigos de trazabilidad, entregas, comisiones por entrega y facturas.
+  await backfillTraceCodes(prisma, { apply: true });
+  await migrateLegacyOperations(prisma, { apply: true });
 
   console.log('Seed completado.');
   console.log(`Comprador demo: comprador.demo@atar.test / ${DEMO_PASSWORD}`);
