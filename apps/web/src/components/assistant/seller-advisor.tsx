@@ -7,6 +7,7 @@ import {
   ApiError,
   atarApi,
   type ConversationRecord,
+  type HomeBriefingRecord,
   type QuoteRecord,
   type ReferencePriceRecord,
   type RepresentationRequestRecord,
@@ -23,7 +24,8 @@ import { buildSellerContext, buildSellerSummary, mockSellerTurn, sellerTurnFromA
 import { SUPPLIER_COUNTERS_REFRESH_EVENT } from '@/lib/dashboard-hooks';
 import { parsePriceInput, priceToInput, saveQuoteHandoff, type AtariaQuoteHandoff } from '@/lib/ataria-quote-handoff';
 import { useWorkspace } from '@/components/auth/workspace-provider';
-import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem } from './advisor-home';
+import { AtariaShowcase, AtarBrand, ExampleCards, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard, type ExampleItem, type ShowcaseItem } from './advisor-home';
+import { briefingItems, briefingSpeech, pickHomeItems } from './home-briefing';
 import AtariaCharacter, { type AtariaMood, type AtariaTone } from './ataria-character';
 import { useVoiceIO } from './use-voice-io';
 import { AssignCard, DocumentCard, FollowUpCard, InviteCard, NoteCard, PayCommissionsCard, PriceUpdateCard, RepresentationCard } from './seller-action-cards';
@@ -160,6 +162,9 @@ export default function SellerAdvisor({
   const [commissions, setCommissions] = useState<SellerCommissionsResponse | null>(null);
   const [summary, setSummary] = useState<SellerDailySummaryRecord | null>(null);
   const [firstToday, setFirstToday] = useState(false);
+  // Pendientes de pedidos, entregas, facturas y (al dueño) vendedores.
+  const [briefing, setBriefing] = useState<HomeBriefingRecord | null>(null);
+  const [briefingLoaded, setBriefingLoaded] = useState(false);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -261,6 +266,23 @@ export default function SellerAdvisor({
     };
   }, [token, openRequests, myQuotes, conversations]);
 
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .getHomeBriefing('supplier', token)
+      .then((value) => {
+        if (!cancelled) setBriefing(value);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setBriefingLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
   // ¿Es el primer ingreso del día? (se lee después de montar).
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -305,10 +327,11 @@ export default function SellerAdvisor({
   // Primer ingreso del día: ATARIA dice el resumen en voz alta (una vez).
   const speak = voice.speak;
   useEffect(() => {
-    if (!firstToday || !summary || greetedRef.current || !voice.status?.voice) return;
+    if (!firstToday || !summary || !briefingLoaded || greetedRef.current || !voice.status?.voice) return;
     greetedRef.current = true;
-    void speak(summarySpeech(firstName, summary));
-  }, [firstToday, summary, voice.status?.voice, speak, firstName]);
+    const extra = briefingSpeech(briefing);
+    void speak(extra ? `${summarySpeech(firstName, summary)} Además, ${extra}.` : summarySpeech(firstName, summary));
+  }, [firstToday, summary, briefing, briefingLoaded, voice.status?.voice, speak, firstName]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -483,13 +506,17 @@ export default function SellerAdvisor({
                   badge={summary ? (firstToday ? 'Tu resumen del día' : 'Resumen de hoy') : 'Qué hace por vos'}
                   getLevel={voice.getLevel}
                   items={
-                    summary
-                      ? [
-                          { value: summary.newRequests, text: summary.newRequests === 1 ? 'solicitud nueva' : 'solicitudes nuevas', short: 'Solicitudes', onClick: () => sendText('¿Qué solicitudes nuevas tengo?') },
-                          { value: summary.unreadMessages, text: summary.unreadMessages === 1 ? 'mensaje sin leer' : 'mensajes sin leer', short: 'Mensajes', onClick: () => sendText('Mensajes sin leer') },
-                          { value: summary.quotesToFollow, text: summary.quotesToFollow === 1 ? 'cotización para seguir' : 'cotizaciones para seguir', short: 'Cotizaciones', onClick: () => sendText('Cotizaciones para seguir') },
-                          { value: summary.ordersToUpdate, text: summary.ordersToUpdate === 1 ? 'pedido para actualizar' : 'pedidos para actualizar', short: 'Pedidos', onClick: () => sendText('¿Qué pedidos tengo que actualizar?') },
-                        ]
+                    summary || briefing
+                      ? pickHomeItems([
+                          ...(summary
+                            ? ([
+                                { value: summary.newRequests, text: summary.newRequests === 1 ? 'solicitud nueva para cotizar' : 'solicitudes nuevas para cotizar', short: 'Para cotizar', tone: 'alert', onClick: () => sendText('¿Qué solicitudes nuevas tengo?') },
+                                { value: summary.unreadMessages, text: summary.unreadMessages === 1 ? 'mensaje sin leer' : 'mensajes sin leer', short: 'Mensajes', tone: 'alert', onClick: () => sendText('Mensajes sin leer') },
+                                { value: summary.quotesToFollow, text: summary.quotesToFollow === 1 ? 'cotización esperando respuesta' : 'cotizaciones esperando respuesta', short: 'Cotizaciones', tone: 'info', onClick: () => sendText('Cotizaciones para seguir') },
+                              ] satisfies ShowcaseItem[])
+                            : []),
+                          ...briefingItems(briefing, sendText),
+                        ])
                       : [
                           { text: 'Te muestra las solicitudes nuevas' },
                           { text: 'Te sugiere respuestas para tus clientes' },
@@ -540,12 +567,13 @@ export default function SellerAdvisor({
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-[52px]" key={entry.id}>
                       {entry.items.map((item) => (
                         <button
-                          className="rounded-full border border-indigo-200 bg-white px-3.5 py-1.5 text-[13.5px] font-semibold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-50"
+                          className="inline-flex items-center gap-2 rounded-xl border-2 border-indigo-300 bg-white px-4 py-2.5 text-[14.5px] font-semibold text-indigo-700 shadow-[0_6px_14px_-10px_rgba(15,23,42,0.45)] transition hover:-translate-y-0.5 hover:border-indigo-500 hover:bg-indigo-50"
                           key={item}
                           onClick={() => sendText(item)}
                           type="button"
                         >
                           {item}
+                          <span aria-hidden="true">→</span>
                         </button>
                       ))}
                     </div>
@@ -1166,7 +1194,7 @@ function QuoteDraftCard({ draft, token, onSent }: { draft: SellerQuoteDraftRecor
             )}
             {canSendHere && state === 'idle' ? (
               <button
-                className="text-[12px] font-semibold text-slate-500 underline-offset-2 hover:underline"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12.5px] font-semibold text-slate-600 transition hover:border-slate-400 hover:bg-slate-50"
                 onClick={() => setUnavailable((current) => current.map((value, i) => (i === index ? !value : value)))}
                 type="button"
               >

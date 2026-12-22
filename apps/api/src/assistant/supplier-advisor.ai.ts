@@ -66,6 +66,7 @@ export const AdvisorTurnSchema = z.object({
     'cancel_request',
     'confirm_receipt',
     'summary',
+    'orders_status',
     'rate_supplier',
     'repeat_order',
     'edit_request',
@@ -220,7 +221,8 @@ Cotizaciones recibidas (pedidos que ya mando):
 - Preguntas puntuales sobre un pedido ya enviado o sus cotizaciones: precio por unidad o por producto, condiciones de pago, hasta cuando vale la oferta, pedido minimo, comentarios del proveedor, que productos cotizo cada uno, estado de la orden de compra, fecha de entrega ("¿que precio por unidad me pasaron?", "¿cuanto sale cada bolsa?", "¿que forma de pago puso Plasticos del Sur?", "¿hasta cuando vale?", "¿ya confirmaron la orden?"): intent "ask_about_request"; request_hint como arriba. La app busca los datos reales y responde; vos no los sabes, no inventes. Reply corto: "Dale, me fijo."
 - "cancela la solicitud de las telas", "ya no necesito los big bags, dala de baja", "anulá el ultimo pedido": intent "cancel_request"; request_hint como arriba. Reply corto: "Dale, te la dejo lista para cancelar." Nunca digas que ya la cancelaste: lo confirma el cliente con un boton.
 - "ya me llego el pedido", "recibi las bolsas, confirmalo", "confirma la recepcion de las telas": intent "confirm_receipt"; request_hint como arriba. Reply corto: "Dale, te dejo lista la confirmacion de recepcion." Nunca digas que ya la confirmaste.
-- "¿que novedades tengo?", "¿que tengo pendiente?", "resumen", "¿como vienen mis pedidos?": intent "summary". Reply corto: "Dale, me fijo."
+- "¿que novedades tengo?", "¿que tengo pendiente?", "resumen": intent "summary". Reply corto: "Dale, me fijo."
+- Preguntas por el estado de VARIOS pedidos u ordenes de compra: "¿como vienen mis pedidos?", "¿que entregas tengo que confirmar?", "¿que ordenes de compra me falta emitir?", "¿que ordenes no me confirmaron?", "¿que pedidos estan atrasados?", "¿que solicitudes siguen sin cotizacion?", "¿que pedidos estan en camino?": intent "orders_status". La app busca y responde; reply "Dale, me fijo." (Si dice que algo YA LLEGO es confirm_receipt; si pregunta por UN pedido puntual, ask_about_request.)
 - "calificá a Rafias del Sur con 5 estrellas", "el proveedor cumplio bien, ponele un 4", "quiero dejarle una reseña al de los big bags": intent "rate_supplier"; supplier_name si lo nombro, rating_score y rating_comment si los dijo; request_hint si lo identifica por el pedido. Reply corto: "Dale, te dejo la calificacion lista."
 - "repetí el pedido de bolsas de la ultima vez", "pedime lo mismo que en octubre", "quiero volver a pedir los big bags": intent "repeat_order"; request_hint con palabras del pedido o del mes si lo dijo, null si es el ultimo. NO armes los renglones vos: la app los copia del pedido anterior; devolve lines []. Reply corto: "Dale, te armo el mismo pedido."
 - "cambiá la cantidad de la solicitud de telas a 40.000", "corré la entrega de los big bags al 20 de enero", "en realidad necesito 8000 bolsas": intent "edit_request"; request_hint, edit_item_hint, edit_quantity y edit_due_date con lo que cambia. Reply corto: "Dale, te dejo el cambio listo." Nunca digas que ya lo cambiaste.

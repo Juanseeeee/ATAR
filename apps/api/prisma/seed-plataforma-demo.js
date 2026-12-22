@@ -19,6 +19,8 @@
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const { PrismaClient } = require('@prisma/client');
+const { backfillTraceCodes } = require('./backfill-trace-codes');
+const { migrateLegacyOperations } = require('./migrate-legacy-operations');
 
 const prisma = new PrismaClient();
 
@@ -429,7 +431,8 @@ async function wipe() {
     ['billingPayment', {}], ['billingAdjustment', {}], ['billingCharge', {}], ['billingCommission', {}],
     ['billingSettlement', {}], ['billingPeriod', {}], ['billingWebhookEvent', {}], ['billingAuditLog', {}],
     ['positioningSubscription', {}], ['sellerCommission', {}], ['supplierRating', {}], ['customerNote', {}],
-    ['notification', {}], ['conversationMessage', {}], ['conversation', {}], ['purchaseOrder', {}],
+    ['notification', {}], ['conversationMessage', {}], ['conversation', {}], ['buyerCredit', {}],
+    ['operationDocument', {}], ['followUpLog', {}], ['traceCounter', {}], ['purchaseOrder', {}],
     ['requestEvent', {}], ['quoteItem', {}], ['quoteRevision', {}],
   ];
   for (const [model, where] of steps) await prisma[model].deleteMany({ where });
@@ -914,6 +917,9 @@ async function main() {
   await wipe();
   console.log('Poblando…');
   const result = await populate();
+  // Codigos de trazabilidad, entregas, comisiones por entrega y facturas.
+  await backfillTraceCodes(prisma, { apply: true });
+  await migrateLegacyOperations(prisma, { apply: true });
   console.log('Listo:', result);
 }
 

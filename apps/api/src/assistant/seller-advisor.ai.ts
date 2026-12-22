@@ -30,6 +30,7 @@ export const SELLER_INTENTS = [
   'list_clients',
   'client_note',
   'my_numbers',
+  'operations',
   'reviews',
   'commissions',
   'pay_commissions',
@@ -375,6 +376,7 @@ Intenciones:
 - get_document: el PDF de una cotizacion que mando, de una orden de compra que recibio o de la solicitud de un cliente. "pasame el PDF de la cotizacion de Escobar", "quiero la orden de compra de Semillera". target_ref (C para cotizacion u orden, S para una solicitud) y doc_kind.
 - client_note: anotar algo de un cliente o preguntar que tiene anotado. "anotá que Agro Sur compra fuerte en marzo", "¿que tengo anotado de Escobar?". target_ref con la K y note_text (null si pregunta).
 - my_numbers: sus numeros. "¿cuanto vendi este mes?", "¿cuantas cotizaciones gane?", "¿cual es mi mejor cliente?", "¿como vengo?". La app busca y responde; reply "Dale, me fijo."
+- operations: estado de sus pedidos ganados (ordenes de compra), entregas, facturas y actividad de sus vendedores. "¿que ordenes de compra tengo sin confirmar?", "¿que pedidos en produccion no avanzaron?", "¿que pedidos estan atrasados?", "¿que entregas no confirmo el cliente?", "¿que me falta facturar?", "¿que cotizaciones ganamos este mes?", "¿como vienen mis vendedores?", "¿quien no cotizo esta semana?". La app busca y responde; reply "Dale, me fijo." (Para AVANZAR un pedido concreto es advance_order.)
 - reviews: "¿que calificaciones me dejaron?", "¿como me puntuan?". reply "Dale, me fijo."
 - billing: lo que la empresa le debe a ATAR. "¿cuanto le debo a ATAR?", "¿tengo facturas pendientes?", "¿ya me confirmaron el pago?". reply "Dale, me fijo."
 - pay_commissions: registrar que le pago comisiones a un vendedor. "ya le pague a Juan", "marcá pagadas las comisiones de noviembre de Ana". person_name y month. Solo el gerente.

@@ -11,6 +11,8 @@
  *   node prisma/seed-demo.js        (o: npm run prisma:seed-demo)
  */
 const bcrypt = require('bcrypt');
+const { backfillTraceCodes } = require('./backfill-trace-codes');
+const { migrateLegacyOperations } = require('./migrate-legacy-operations');
 const {
   PrismaClient,
   CompanyType,
@@ -498,6 +500,9 @@ async function main() {
   }
 
   await seedPipeline(buyerIds, supplierIds);
+  // Codigos de trazabilidad, entregas, comisiones por entrega y facturas.
+  await backfillTraceCodes(prisma, { apply: true });
+  await migrateLegacyOperations(prisma, { apply: true });
 
   printCredentials();
 }

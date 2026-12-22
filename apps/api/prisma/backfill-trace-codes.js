@@ -1,26 +1,23 @@
 /**
  * Numera las operaciones que nacieron antes de la trazabilidad, en orden de
  * creacion por año (ATAR-2026-000001, ...), y sus presupuestos enviados
- * (P01, P02...). Las OC ya emitidas conservan su numero. Idempotente: solo
- * toca lo que falta.
+ * (P01, P02...). Las OC se renumeran en migrate-legacy-operations.js.
+ * Idempotente: solo toca lo que falta, sin cambiar las fechas.
  *
  *   node prisma/backfill-trace-codes.js           (simula)
  *   node prisma/backfill-trace-codes.js --apply   (escribe)
  */
-const { PrismaClient } = require('@prisma/client');
-
-const apply = process.argv.includes('--apply');
-const prisma = new PrismaClient();
 const pad = (value, size) => String(value).padStart(size, '0');
 
-async function main() {
+async function backfillTraceCodes(prisma, { apply = false, log = console.log } = {}) {
   const requests = await prisma.request.findMany({
     orderBy: { createdAt: 'asc' },
     select: {
       id: true,
       traceCode: true,
       createdAt: true,
-      quotes: { select: { id: true, traceSeq: true, status: true }, orderBy: { createdAt: 'asc' } },
+      updatedAt: true,
+      quotes: { select: { id: true, traceSeq: true, status: true, updatedAt: true }, orderBy: { createdAt: 'asc' } },
     },
   });
   const counters = await prisma.traceCounter.findMany();
@@ -40,14 +37,14 @@ async function main() {
       last.set(year, next);
       const code = `ATAR-${year}-${pad(next, 6)}`;
       codes += 1;
-      if (apply) await prisma.request.update({ where: { id: request.id }, data: { traceCode: code } });
+      if (apply) await prisma.request.update({ where: { id: request.id }, data: { traceCode: code, updatedAt: request.updatedAt } });
     }
     let seq = request.quotes.reduce((max, quote) => Math.max(max, quote.traceSeq ?? 0), 0);
     for (const quote of request.quotes) {
       if (quote.traceSeq !== null || quote.status === 'DRAFT') continue;
       seq += 1;
       quotes += 1;
-      if (apply) await prisma.quote.update({ where: { id: quote.id }, data: { traceSeq: seq } });
+      if (apply) await prisma.quote.update({ where: { id: quote.id }, data: { traceSeq: seq, updatedAt: quote.updatedAt } });
     }
   }
   if (apply) {
@@ -55,12 +52,18 @@ async function main() {
       await prisma.traceCounter.upsert({ where: { year }, create: { year, last: value }, update: { last: value } });
     }
   }
-  console.log(`${apply ? 'Asignados' : 'Por asignar'}: ${codes} códigos de operación y ${quotes} de presupuesto.`);
+  log(`${apply ? 'Asignados' : 'Por asignar'}: ${codes} códigos de operación y ${quotes} de presupuesto.`);
 }
 
-main()
-  .catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  })
-  .finally(() => prisma.$disconnect());
+module.exports = { backfillTraceCodes };
+
+if (require.main === module) {
+  const { PrismaClient } = require('@prisma/client');
+  const prisma = new PrismaClient();
+  backfillTraceCodes(prisma, { apply: process.argv.includes('--apply') })
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    })
+    .finally(() => prisma.$disconnect());
+}

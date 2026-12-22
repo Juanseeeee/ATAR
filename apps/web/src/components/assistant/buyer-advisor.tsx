@@ -10,6 +10,7 @@ import Stars from '@/components/ui/stars';
 import {
   atarApi,
   type AdvisorBuyerSellerRecord,
+  type HomeBriefingRecord,
   type AdvisorContactRecord,
   type AdvisorDispatchRecord,
   type AdvisorLineRecord,
@@ -33,6 +34,7 @@ import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
 import { emptyDraft, newLine, saveDraft } from '@/lib/new-request';
 import { getDefaultUnit } from '@/lib/request-units';
 import { AtariaShowcase, AtarBrand, FitToHeight, HomeWaves, ProfileTalkCard, ProfileWriteCard } from './advisor-home';
+import { briefingItems, pickHomeItems } from './home-briefing';
 import AtariaCharacter, { type AtariaMood } from './ataria-character';
 import { blobToBase64, errorText, prepareImage, useVoiceIO, type PreparedImage } from './use-voice-io';
 
@@ -318,6 +320,22 @@ export default function BuyerAdvisor({ initialQuery = '', atariaPrompt = '' }: {
   useEffect(() => {
     if (entries.length) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [entries, busy]);
+
+  // Pendientes del comprador (cotizaciones, órdenes, entregas): botones del inicio.
+  const [briefing, setBriefing] = useState<HomeBriefingRecord | null>(null);
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    atarApi
+      .getHomeBriefing('buyer', token)
+      .then((value) => {
+        if (!cancelled) setBriefing(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   // La ubicación guardada de la empresa: para que "más cercanos" no la pida de nuevo.
   useEffect(() => {
@@ -846,6 +864,8 @@ export default function BuyerAdvisor({ initialQuery = '', atariaPrompt = '' }: {
   const unavailable = voice.status?.assistant === false;
   const working = Boolean(busy) || voice.transcribing;
   const started = entries.length > 0;
+  // Con algo pendiente, el inicio muestra los pendientes; si no, qué hace ATARIA.
+  const buyerHome = briefing?.items.some((item) => item.value > 0) ? pickHomeItems(briefingItems(briefing, sendText)) : [];
   const lastOrderId = [...entries].reverse().find((entry) => entry.kind === 'order')?.id;
   // Panel de voz: mientras graba, entiende el audio, piensa la respuesta de
   // una charla por voz o la dice en voz alta.
@@ -931,14 +951,18 @@ export default function BuyerAdvisor({ initialQuery = '', atariaPrompt = '' }: {
 
             <div className="mt-5 flex w-full justify-center sm:mt-7 [@media(max-height:960px)]:mt-4">
               <AtariaShowcase
-                badge="Qué hace por vos"
+                badge={buyerHome.length ? 'Tus pendientes' : 'Qué hace por vos'}
                 getLevel={voice.getLevel}
-                items={[
-                  { text: 'Entiende lo que necesitás' },
-                  { text: 'Arma la solicitud por vos' },
-                  { text: 'Busca proveedores verificados' },
-                  { text: 'Te ayuda a comparar cotizaciones' },
-                ]}
+                items={
+                  buyerHome.length
+                    ? buyerHome
+                    : [
+                        { text: 'Entiende lo que necesitás' },
+                        { text: 'Arma la solicitud por vos' },
+                        { text: 'Busca proveedores verificados' },
+                        { text: 'Te ayuda a comparar cotizaciones' },
+                      ]
+                }
                 mood={mood}
                 subtitle="Tu asistente inteligente de compras industriales"
                 tone="blue"
@@ -1202,8 +1226,8 @@ function ReceivedQuotesCard({
               ? 'Al aceptar una, las demás quedan rechazadas.'
               : ''}
         </span>
-        <Link className="text-[13px] font-semibold text-[#1f5bff] hover:underline" href={`/dashboard/comprador/solicitudes/${received.requestId}`}>
-          Ver la solicitud
+        <Link className="inline-flex items-center gap-1.5 rounded-xl border-2 border-[#1f5bff]/40 bg-white px-3.5 py-2 text-[13.5px] font-semibold text-[#1f5bff] transition hover:border-[#1f5bff] hover:bg-[#eef3ff]" href={`/dashboard/comprador/solicitudes/${received.requestId}`}>
+          Ver la solicitud →
         </Link>
       </div>
     </div>
