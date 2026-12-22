@@ -790,7 +790,7 @@ export type AdvisorRankRecord = {
 };
 
 export type AdvisorTurnRecord = {
-  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'ask_about_request' | 'award_quote' | 'cancel_request' | 'confirm_receipt' | 'summary' | 'rate_supplier' | 'repeat_order' | 'edit_request' | 'get_document' | 'contact_supplier' | 'set_location' | 'other';
+  intent: 'build_order' | 'send_to_seller' | 'request_quotes' | 'find_suppliers' | 'show_ranking' | 'send_quotes' | 'check_quotes' | 'ask_about_request' | 'award_quote' | 'cancel_request' | 'confirm_receipt' | 'summary' | 'orders_status' | 'rate_supplier' | 'repeat_order' | 'edit_request' | 'get_document' | 'contact_supplier' | 'set_location' | 'other';
   reply: string;
   lines: AdvisorLineView[];
   /** Todos los renglones tienen los datos que el vendedor necesita. */
@@ -920,6 +920,24 @@ export type AdvisorDispatchRecord = {
  * ------------------------------------------------------------------------- */
 
 /** Resumen del día que ATARIA da en el primer ingreso. */
+/** Inicio de ATARIA: un pendiente del perfil, como botón (ver home-briefing.service.ts). */
+export type HomeBriefingItemRecord = {
+  key: string;
+  value: number;
+  label: string;
+  singular: string;
+  short: string;
+  /** Lo que se le pregunta a ATARIA al tocarlo. */
+  ask: string;
+  tone: 'alert' | 'info' | 'good';
+  detail?: string;
+};
+
+export type HomeBriefingRecord = {
+  profile: 'buyer' | 'seller' | 'company';
+  items: HomeBriefingItemRecord[];
+};
+
 export type SellerDailySummaryRecord = {
   /** Solicitudes nuevas para la empresa desde el último ingreso. */
   newRequests: number;
@@ -1114,6 +1132,7 @@ export type SellerAdvisorTurnRecord = {
     | 'get_document'
     | 'client_note'
     | 'my_numbers'
+    | 'operations'
     | 'reviews'
     | 'pay_commissions'
     | 'assign_request'
@@ -2776,6 +2795,10 @@ export const atarApi = {
     }, token);
   },
   /** ATARIA de ventas: resumen del día (ver docs/ataria-ventas.md). */
+  /** Inicio de ATARIA: pendientes del comprador o del proveedor/vendedor. */
+  getHomeBriefing(side: 'buyer' | 'supplier', token: string) {
+    return request<HomeBriefingRecord>(`/assistant/home/${side}`, undefined, token);
+  },
   sellerAdvisorSummary(token: string) {
     return request<SellerDailySummaryRecord>('/assistant/seller/summary', undefined, token);
   },

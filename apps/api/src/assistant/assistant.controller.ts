@@ -9,6 +9,7 @@ import { AssistantService } from './assistant.service';
 import { AdvisorOptionsDto, AdvisorRequestQuotesDto, AdvisorSendToSellerDto, AdvisorSupplierSellersDto } from './dto/advisor-orders.dto';
 import { AdvisorRankDto, AssistantSpeakDto, AssistantTranscribeDto, AssistantTurnDto } from './dto/assistant.dto';
 import { SellerInterpretDto } from './dto/seller-advisor.dto';
+import { HomeBriefingService } from './home-briefing.service';
 import { SellerAdvisorService } from './seller-advisor.service';
 
 /**
@@ -23,7 +24,20 @@ export class AssistantController {
     private readonly advisorService: AdvisorService,
     private readonly advisorOrders: AdvisorOrdersService,
     private readonly sellerAdvisor: SellerAdvisorService,
+    private readonly briefing: HomeBriefingService,
   ) {}
+
+  /** Inicio de ATARIA: los pendientes del comprador, como botones. */
+  @Get('home/buyer')
+  buyerHome(@CurrentUser() user: AuthUser, @ActiveCompanyId() activeCompanyId?: string) {
+    return this.briefing.buyer(user, activeCompanyId);
+  }
+
+  /** Inicio de ATARIA de ventas: pedidos, entregas, facturas y (al dueño) los vendedores. */
+  @Get('home/supplier')
+  supplierHome(@CurrentUser() user: AuthUser, @ActiveCompanyId() activeCompanyId?: string) {
+    return this.briefing.supplier(user, activeCompanyId);
+  }
 
   /** Que partes estan configuradas (para mostrar u ocultar el microfono y la voz). */
   @Get('status')

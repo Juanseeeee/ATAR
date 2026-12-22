@@ -18,6 +18,7 @@ import { ChatQuotesController } from './chat-quotes.controller';
 import { ChatQuotesService } from './chat-quotes.service';
 import { RecordsAnswerAi } from './records-answer.ai';
 import { ElevenLabsClient } from './elevenlabs.client';
+import { HomeBriefingService } from './home-briefing.service';
 import { RequestAssistantAi } from './request-assistant.ai';
 import { SellerAdvisorAi } from './seller-advisor.ai';
 import { SellerAdvisorService } from './seller-advisor.service';
@@ -51,6 +52,7 @@ import { SupplierSearchService } from './supplier-search';
     RecordsAnswerAi,
     SupplierSearchService,
     ElevenLabsClient,
+    HomeBriefingService,
   ],
 })
 export class AssistantModule {}

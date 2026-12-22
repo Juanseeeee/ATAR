@@ -62,6 +62,7 @@ import {
   SupplierSearchService,
   toRanked,
 } from './supplier-search';
+import { HomeBriefingService } from './home-briefing.service';
 
 export type { OrderLine, ResolvedLocation } from './order-lines';
 export { localityLabel } from './order-lines';
@@ -131,6 +132,7 @@ export class AdvisorService {
     private readonly orders: AdvisorOrdersService,
     private readonly records: RecordsAnswerAi,
     private readonly actions: BuyerActionsService,
+    private readonly briefing: HomeBriefingService,
   ) {}
 
   async turn(user: AuthUser, dto: AssistantTurnDto, activeCompanyId?: string) {
@@ -314,7 +316,25 @@ export class AdvisorService {
       document: null as DocumentProposal | null,
     };
 
-    if (result.intent === 'summary') {
+    if (result.intent === 'orders_status') {
+      const facts = await this.briefing.buyerFacts(
+        params.user,
+        params.activeCompanyId,
+      );
+      const answer = await this.records
+        .answer({
+          audience: 'buyer',
+          history: params.history,
+          facts,
+          today: new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Argentina/Buenos_Aires',
+          }).format(new Date()),
+        })
+        .catch(() => null);
+      if (answer) return { ...base, reply: answer };
+    }
+
+    if (result.intent === 'summary' || result.intent === 'orders_status') {
       const summary = await this.actions.summary(
         buyerCompanyId,
         params.user.userId,

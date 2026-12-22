@@ -61,8 +61,20 @@ export type ShowcaseItem = {
   value?: number;
   /** Etiqueta corta para el celular. */
   short?: string;
+  /** alert: algo para resolver (ámbar); good: buenas noticias (verde). */
+  tone?: 'alert' | 'info' | 'good';
+  /** Dato extra debajo ("3 sin actividad", "$ 1.200.000"). */
+  detail?: string;
   onClick?: () => void;
 };
+
+/** Colores del número según lo que indica (con 0 queda gris). */
+function valueTone(item: ShowcaseItem, soft: string) {
+  if (!item.value) return 'bg-slate-100 text-slate-500';
+  if (item.tone === 'alert') return 'bg-amber-100 text-amber-800';
+  if (item.tone === 'good') return 'bg-emerald-100 text-emerald-800';
+  return soft;
+}
 
 /** ATARIA grande a la izquierda; a la derecha, quién es y qué hace (o el resumen del día). */
 export function AtariaShowcase({
@@ -113,31 +125,47 @@ export function AtariaShowcase({
         <p className="mt-1.5 text-[17px] text-slate-700">{subtitle}</p>
         {/* Título discreto de la lista (qué hace ATARIA o el resumen del día). */}
         <p className={`mt-5 text-[11.5px] font-bold uppercase tracking-[0.14em] [@media(max-height:960px)]:mt-4 ${a.text}`}>{badge}</p>
-        <ul className="mt-2 space-y-2 [@media(max-height:960px)]:space-y-1.5">
+        {hasValues ? (
+          <p className="mt-1 text-[13px] text-slate-500">Tocá un botón y ATARIA te muestra el detalle.</p>
+        ) : null}
+        <ul className={`mt-2 ${hasValues ? 'grid max-w-[560px] grid-cols-2 gap-2' : 'space-y-2 [@media(max-height:960px)]:space-y-1.5'}`}>
           {items.map((item) => {
-            const content = (
-              <>
-                <span className={`flex h-7 min-w-7 shrink-0 items-center justify-center rounded-lg px-1 text-[13px] font-extrabold ${a.soft}`}>
-                  {typeof item.value === 'number' ? (
-                    item.value
-                  ) : (
-                    <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} viewBox="0 0 24 24">
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  )}
-                </span>
-                <span className="text-[15.5px] text-slate-800">{item.text}</span>
-              </>
+            const badgeClass = typeof item.value === 'number' ? valueTone(item, a.soft) : a.soft;
+            const badge = (
+              <span className={`flex h-9 min-w-9 shrink-0 items-center justify-center rounded-xl px-1.5 text-[16px] font-extrabold ${badgeClass}`}>
+                {typeof item.value === 'number' ? (
+                  item.value
+                ) : (
+                  <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} viewBox="0 0 24 24">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                  </svg>
+                )}
+              </span>
             );
             return (
               <li key={item.text}>
                 {item.onClick ? (
-                  <button className="group flex items-center gap-3 rounded-lg text-left transition hover:opacity-80" onClick={item.onClick} type="button">
-                    {content}
-                    <span className={`opacity-0 transition group-hover:opacity-100 ${a.text}`}>→</span>
+                  <button
+                    className={`group flex h-full w-full items-center gap-3 rounded-2xl border-2 bg-white px-3 py-2.5 text-left shadow-[0_6px_16px_-12px_rgba(15,23,42,0.45)] transition hover:-translate-y-0.5 hover:shadow-[0_10px_22px_-12px_rgba(15,23,42,0.5)] ${item.value && item.tone === 'alert' ? 'border-amber-300 hover:border-amber-400' : `${a.border} ${a.borderHover}`}`}
+                    onClick={item.onClick}
+                    type="button"
+                  >
+                    {badge}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14.5px] font-semibold leading-snug text-slate-900">{item.text}</span>
+                      {item.detail ? <span className="block text-[12.5px] leading-snug text-slate-500">{item.detail}</span> : null}
+                    </span>
+                    <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition group-hover:translate-x-0.5 ${a.soft}`}>
+                      <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} viewBox="0 0 24 24">
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    </span>
                   </button>
                 ) : (
-                  <span className="flex items-center gap-3">{content}</span>
+                  <span className="flex items-center gap-3">
+                    {badge}
+                    <span className="text-[15.5px] text-slate-800">{item.text}</span>
+                  </span>
                 )}
               </li>
             );
@@ -150,16 +178,17 @@ export function AtariaShowcase({
         <p className={`-mb-2 w-full text-left text-[11px] font-bold uppercase tracking-[0.14em] sm:hidden ${a.text}`}>{badge}</p>
       ) : null}
       {hasValues ? (
-        <div className="grid w-full grid-cols-4 gap-1.5 sm:hidden">
+        <div className="grid w-full grid-cols-2 gap-2 sm:hidden">
           {items.map((item) => (
             <button
-              className={`flex flex-col items-center gap-0.5 rounded-xl border bg-white px-1 py-2 transition ${item.value ? 'border-indigo-200' : 'border-slate-200'}`}
+              className={`flex items-center gap-2 rounded-xl border-2 bg-white px-2 py-2 text-left shadow-[0_6px_14px_-10px_rgba(15,23,42,0.45)] transition active:scale-[0.98] ${item.value && item.tone === 'alert' ? 'border-amber-300' : a.border}`}
               key={item.text}
               onClick={item.onClick}
               type="button"
             >
-              <span className={`text-[20px] font-extrabold leading-none ${item.value ? a.text : 'text-slate-950'}`}>{item.value ?? 0}</span>
-              <span className="text-[11px] leading-tight text-slate-600">{item.short ?? item.text}</span>
+              <span className={`flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg px-1 text-[16px] font-extrabold ${valueTone(item, a.soft)}`}>{item.value ?? 0}</span>
+              <span className="min-w-0 flex-1 text-[12.5px] font-semibold leading-tight text-slate-800">{item.short ?? item.text}</span>
+              <span aria-hidden="true" className={`text-[15px] font-bold ${a.text}`}>›</span>
             </button>
           ))}
         </div>
@@ -366,10 +395,10 @@ export function ProfileWriteCard({ tone, onClick, disabled, title, text, icon }:
   const c = CARD_PALETTE[tone];
   return (
     <button
-      className="group relative flex items-center gap-4 overflow-hidden rounded-[24px] border border-white px-4 py-3 text-left shadow-[0_22px_44px_-24px_rgba(15,23,42,0.35)] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:hover:translate-y-0 sm:min-h-[118px] sm:gap-5 sm:p-5"
+      className="group relative flex items-center gap-4 overflow-hidden rounded-[24px] border-2 px-4 py-3 text-left shadow-[0_22px_44px_-24px_rgba(15,23,42,0.35)] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:hover:translate-y-0 sm:min-h-[118px] sm:gap-5 sm:p-5"
       disabled={disabled}
       onClick={onClick}
-      style={{ background: c.write, boxShadow: `0 22px 44px -24px rgba(15,23,42,0.35), 0 0 0 1px ${c.ring}` }}
+      style={{ background: c.write, borderColor: c.ink, boxShadow: '0 22px 44px -24px rgba(15,23,42,0.35)' }}
       type="button"
     >
       <DocsArt tone={tone} />

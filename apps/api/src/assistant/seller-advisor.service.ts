@@ -21,6 +21,7 @@ import {
   SellerContextSchema,
   toSellerInterpretation,
 } from './seller-advisor.ai';
+import { HomeBriefingService } from './home-briefing.service';
 
 const RefIdsSchema = z
   .record(z.string().regex(/^[SCK]\d{1,3}$/), z.string().min(1).max(40))
@@ -44,6 +45,7 @@ export class SellerAdvisorService {
     private readonly companies: CompaniesService,
     private readonly supplierData: SupplierDataService,
     private readonly monetization: MonetizationService,
+    private readonly briefing: HomeBriefingService,
   ) {}
 
   async interpret(
@@ -102,13 +104,15 @@ export class SellerAdvisorService {
     const facts =
       turn.intent === 'my_numbers'
         ? () => this.numbersFacts(user, activeCompanyId)
-        : turn.intent === 'reviews'
-          ? () => this.supplierData.receivedRatings(user, activeCompanyId)
-          : turn.intent === 'billing'
-            ? () => this.billingFacts(user, activeCompanyId)
-            : turn.intent === 'client_note' && !turn.note_text && clientId
-              ? () => this.clientFacts(user, clientId, activeCompanyId)
-              : null;
+        : turn.intent === 'operations'
+          ? () => this.briefing.supplierFacts(user, activeCompanyId)
+          : turn.intent === 'reviews'
+            ? () => this.supplierData.receivedRatings(user, activeCompanyId)
+            : turn.intent === 'billing'
+              ? () => this.billingFacts(user, activeCompanyId)
+              : turn.intent === 'client_note' && !turn.note_text && clientId
+                ? () => this.clientFacts(user, clientId, activeCompanyId)
+                : null;
     if (facts) {
       answer = await facts()
         .then((data) =>

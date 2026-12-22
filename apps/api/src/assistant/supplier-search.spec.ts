@@ -457,6 +457,7 @@ describe('AdvisorService', () => {
       orders as never,
       records as never,
       new BuyerActionsService(prisma as never, supplierData as never),
+      {} as never,
     );
     return { service, ai, search, orders, prisma };
   }

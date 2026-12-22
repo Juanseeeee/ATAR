@@ -1033,6 +1033,8 @@ export function sellerTurnFromAi(ai: SellerInterpretRecord, data: SellerData, fi
       return priceTurn(ai, data, refs);
     case 'my_numbers':
       return answerTurn(ai, 'No pude leer tus números ahora. Miralos en Reportes.');
+    case 'operations':
+      return answerTurn(ai, 'No pude leer tus pedidos ahora. Miralos en Pedidos.');
     case 'reviews':
       return answerTurn(ai, 'No pude leer tus calificaciones ahora. Miralas en Reseñas.');
     case 'billing':
