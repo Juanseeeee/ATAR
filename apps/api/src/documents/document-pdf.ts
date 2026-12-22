@@ -61,6 +61,8 @@ export type DocumentPdfInput = {
   notes?: Array<{ title: string; text: string | null | undefined }>;
   signatures?: string[];
   footerNote?: string;
+  /** QR (PNG) con su explicacion, debajo del encabezado. */
+  qr?: { png: Uint8Array; title: string; lines: string[] };
 };
 
 const PAGE = { width: 595.28, height: 841.89 };
@@ -357,6 +359,40 @@ export async function buildDocumentPdf(
     color: RULE,
   });
   y -= 20;
+
+  if (input.qr) {
+    const image = await pdf.embedPng(input.qr.png);
+    const size = 118;
+    page.drawRectangle({
+      x: MARGIN,
+      y: y - size - 12,
+      width: CONTENT_WIDTH,
+      height: size + 12,
+      color: SOFT,
+    });
+    page.drawImage(image, {
+      x: MARGIN + 6,
+      y: y - size - 6,
+      width: size,
+      height: size,
+    });
+    const textX = MARGIN + size + 22;
+    const textWidth = CONTENT_WIDTH - size - 30;
+    let qrY = y - 20;
+    for (const part of wrap(input.qr.title, bold, 12, textWidth)) {
+      draw(part, textX, qrY, 12, bold, ACCENT);
+      qrY -= 15;
+    }
+    qrY -= 2;
+    for (const line of input.qr.lines) {
+      for (const part of wrap(line, regular, 9, textWidth)) {
+        if (qrY < y - size) break;
+        draw(part, textX, qrY, 9, regular, INK);
+        qrY -= 12;
+      }
+    }
+    y -= size + 30;
+  }
 
   // ------------------------------------------- Contraparte + bloques de info
   const boxes: DocumentInfoBlock[] = [];

@@ -103,6 +103,8 @@ export type PurchaseOrderRecord = {
   id: string;
   requestId: string;
   orderNumber: string;
+  /** Numeracion propia del comprador (la de ATAR no cambia). */
+  buyerOrderNumber?: string | null;
   fulfillmentStatus: OrderFulfillmentStatus;
   issuedAt: string;
   promisedDate: string | null;
@@ -138,6 +140,8 @@ export type QuoteItemRecord = {
 
 export type RequestRecord = {
   id: string;
+  /** Numero unico de trazabilidad (ATAR-2026-000158). */
+  traceCode?: string | null;
   title: string;
   productName?: string | null;
   description: string;
@@ -529,7 +533,10 @@ export type ProgressRequestPayload = {
 };
 
 export type UpsertOrderPayload = {
+  /** @deprecated el numero de ATAR no cambia; usar buyerOrderNumber. */
   orderNumber?: string;
+  /** Numeracion propia del comprador. */
+  buyerOrderNumber?: string;
   promisedDate?: string;
   notes?: string;
 };
@@ -1735,6 +1742,235 @@ export type FeeSettingsRecord = {
   platformRuleLabel: string | null;
   sellerCommissionPercent: number;
   sellerCommissionOptions: number[];
+  /** Bonificacion al comprador por entrega recibida (la financia ATAR). */
+  buyerBonusPercent: number;
+};
+
+// ---------------------------------------------------------------- operaciones
+// Trazabilidad y cumplimiento de la orden: entregas parciales, recepcion
+// (en la plataforma o por QR), facturas y comision por entrega.
+
+export type DeliveryStatus = 'IN_TRANSIT' | 'RECEIVED' | 'RECEIVED_WITH_DIFFERENCES' | 'REJECTED';
+export type OperationState = 'PENDING_APPROVAL' | 'IN_PREPARATION' | 'IN_TRANSIT' | 'PARTIAL' | 'COMPLETED';
+
+export type OperationDocumentRecord = {
+  id: string;
+  kind: 'REMITO' | 'INVOICE' | 'CREDIT_NOTE' | 'RECEIPT_EVIDENCE';
+  fileName: string;
+  mimeType: string;
+  size: number;
+  deliveryId: string | null;
+  uploadedVia: string | null;
+  createdAt: string;
+};
+
+export type OperationLineRecord = {
+  key: string;
+  product: string;
+  unit: string | null;
+  ordered: number | null;
+  dispatched: number;
+  inTransit: number;
+  received: number;
+  rejected: number;
+  missing: number;
+  invoiced: number;
+  pending: number;
+  toDispatch: number | null;
+  unitPrice: number | null;
+  netUnitPrice?: number | null;
+};
+
+export type OperationDeliveryRecord = {
+  id: string;
+  code: string;
+  sequence: number;
+  status: DeliveryStatus;
+  statusLabel: string;
+  remitoNumber: string | null;
+  notes: string | null;
+  dispatchedAt: string;
+  receivedAt: string | null;
+  receivedByName: string | null;
+  receivedByDni: string | null;
+  receiptChannel: string | null;
+  receiptNotes: string | null;
+  receiptToken: string;
+  items: Array<{
+    lineKey: string;
+    product: string;
+    unit: string | null;
+    dispatched: number;
+    received: number | null;
+    rejected: number | null;
+  }>;
+  documents: OperationDocumentRecord[];
+};
+
+export type OperationInvoiceRecord = {
+  id: string;
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate: string | null;
+  cae: string | null;
+  currency: string;
+  netAmount: number;
+  taxAmount: number | null;
+  totalAmount: number | null;
+  referencesOrder: boolean;
+  document: OperationDocumentRecord | null;
+  items: Array<{ lineKey: string | null; description: string; quantity: number | null; unitPrice: number | null }>;
+  createdAt: string;
+};
+
+export type OperationAlertRecord = {
+  code: string;
+  severity: 'info' | 'warning' | 'danger';
+  message: string;
+  adminOnly?: boolean;
+};
+
+export type OperationTrackingRecord = {
+  requestId: string;
+  title: string;
+  traceCode: string | null;
+  quoteCode: string | null;
+  orderCode: string | null;
+  orderNumber: string;
+  buyerOrderNumber: string | null;
+  legend: string | null;
+  requestStatus: RequestStatus;
+  fulfillmentStatus: OrderFulfillmentStatus;
+  promisedDate: string | null;
+  currency: string;
+  buyer: { id: string; name: string };
+  supplier: { id: string; name: string };
+  viewer: { buyer: boolean; supplier: boolean; admin: boolean };
+  state: OperationState;
+  stateLabel: string;
+  delayed: boolean;
+  percent: number;
+  orderedValue: number | null;
+  receivedValue: number;
+  invoicedNet: number;
+  lines: OperationLineRecord[];
+  deliveries: OperationDeliveryRecord[];
+  invoices: OperationInvoiceRecord[];
+  alerts: OperationAlertRecord[];
+  commission?: {
+    ratePercent: number | null;
+    potential: number | null;
+    generated: number;
+    pending: number | null;
+    currency: string;
+  };
+  bonus?: { amount: number; currency: string };
+};
+
+export type OperationFilePayload = { name: string; mimeType: string; data: string };
+
+export type ReceiptOutcome = 'OK' | 'DIFFERENCES' | 'REJECTED';
+
+export type ConfirmReceiptPayload = {
+  outcome: ReceiptOutcome;
+  items?: Array<{ lineKey: string; received: number; rejected: number }>;
+  receiverName?: string;
+  receiverDni?: string;
+  notes?: string;
+  evidence?: OperationFilePayload;
+};
+
+export type InvoiceDraftRecord = {
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate: string | null;
+  cae: string | null;
+  supplierTaxId: string | null;
+  buyerTaxId: string | null;
+  currency: string;
+  netAmount: number | null;
+  taxAmount: number | null;
+  totalAmount: number | null;
+  referencesOrder: boolean;
+  items: Array<{ lineKey: string | null; description: string; quantity: number | null; unitPrice: number | null }>;
+};
+
+export type InvoiceReadRecord = { documentId: string; warning: string | null; draft: InvoiceDraftRecord };
+
+export type RegisterInvoicePayload = {
+  kind: 'INVOICE' | 'CREDIT_NOTE';
+  number: string;
+  issueDate?: string;
+  cae?: string;
+  supplierTaxId?: string;
+  buyerTaxId?: string;
+  currency: string;
+  netAmount: number;
+  taxAmount?: number;
+  totalAmount?: number;
+  referencesOrder?: boolean;
+  documentId?: string;
+  items?: Array<{ lineKey?: string | null; description: string; quantity?: number | null; unitPrice?: number | null }>;
+};
+
+export type PublicReceiptRecord = {
+  code: string;
+  orderCode: string | null;
+  buyerOrderNumber: string | null;
+  title: string;
+  buyerName: string;
+  supplierName: string;
+  remitoNumber: string | null;
+  dispatchedAt: string;
+  status: DeliveryStatus;
+  statusLabel: string;
+  receivedAt: string | null;
+  receivedByName: string | null;
+  items: Array<{
+    lineKey: string;
+    product: string;
+    unit: string | null;
+    dispatched: number;
+    received: number | null;
+    rejected: number | null;
+  }>;
+};
+
+export type OperationsOverviewRow = {
+  requestId: string;
+  traceCode: string | null;
+  title: string;
+  buyer: string;
+  supplier: string;
+  currency: string;
+  orderValue: number;
+  receivedValue: number;
+  percent: number;
+  state: OperationState;
+  stateLabel: string;
+  delayed: boolean;
+  commissionPotential: number;
+  commissionGenerated: number;
+  buyerBonus: number;
+  alerts: number;
+  alertMessages: string[];
+  promisedDate: string | null;
+  issuedAt: string;
+};
+
+export type OperationsOverviewRecord = {
+  rows: OperationsOverviewRow[];
+  totals: Array<{
+    currency: string;
+    operations: number;
+    confirmed: number;
+    accepted: number;
+    pending: number;
+    commissionPotential: number;
+    commissionGenerated: number;
+    commissionPending: number;
+    buyerBonus: number;
+  }>;
 };
 
 export type PositioningPlanRecord = {
@@ -2769,6 +3005,97 @@ export const atarApi = {
       { method: 'PATCH', body: JSON.stringify({ sellerCommissionPercent }) },
       token,
     );
+  },
+  updateBuyerBonus(buyerBonusPercent: number, token: string) {
+    return request<FeeSettingsRecord>(
+      '/billing/admin/fee-settings',
+      { method: 'PATCH', body: JSON.stringify({ buyerBonusPercent }) },
+      token,
+    );
+  },
+
+  // ------------------------------------------------------------- operaciones
+  getOperationTracking(requestId: string, token: string) {
+    return request<OperationTrackingRecord>(`/operations/${encodeURIComponent(requestId)}/tracking`, undefined, token);
+  },
+  createDelivery(
+    requestId: string,
+    payload: {
+      items: Array<{ lineKey: string; quantity: number }>;
+      remitoNumber?: string;
+      notes?: string;
+      remito?: OperationFilePayload;
+    },
+    token: string,
+  ) {
+    return request<{ deliveryId: string; tracking: OperationTrackingRecord }>(
+      `/operations/${encodeURIComponent(requestId)}/deliveries`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  attachRemito(deliveryId: string, file: OperationFilePayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/deliveries/${encodeURIComponent(deliveryId)}/remito`,
+      { method: 'POST', body: JSON.stringify({ file }) },
+      token,
+    );
+  },
+  confirmDelivery(deliveryId: string, payload: ConfirmReceiptPayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/deliveries/${encodeURIComponent(deliveryId)}/receipt`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  closeOrderWithBalance(requestId: string, reason: string, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/${encodeURIComponent(requestId)}/close`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      token,
+    );
+  },
+  readInvoice(requestId: string, kind: 'INVOICE' | 'CREDIT_NOTE', file: OperationFilePayload, token: string) {
+    return request<InvoiceReadRecord>(
+      `/operations/${encodeURIComponent(requestId)}/invoices/read`,
+      { method: 'POST', body: JSON.stringify({ kind, file }) },
+      token,
+    );
+  },
+  registerInvoice(requestId: string, payload: RegisterInvoicePayload, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/${encodeURIComponent(requestId)}/invoices`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    );
+  },
+  deleteInvoice(invoiceId: string, token: string) {
+    return request<OperationTrackingRecord>(
+      `/operations/invoices/${encodeURIComponent(invoiceId)}`,
+      { method: 'DELETE' },
+      token,
+    );
+  },
+  getOperationFile(documentId: string, token: string) {
+    return fetchPdf(`/operations/documents/${encodeURIComponent(documentId)}`, 'GET', token, `archivo-${documentId}`);
+  },
+  getDeliveryPdf(deliveryId: string, token: string) {
+    return fetchPdf(`/operations/deliveries/${encodeURIComponent(deliveryId)}/pdf`, 'GET', token, `despacho-${deliveryId}.pdf`);
+  },
+  getPublicReceipt(receiptToken: string) {
+    return request<PublicReceiptRecord>(`/public/receipts/${encodeURIComponent(receiptToken)}`);
+  },
+  confirmPublicReceipt(receiptToken: string, payload: ConfirmReceiptPayload) {
+    return request<PublicReceiptRecord>(`/public/receipts/${encodeURIComponent(receiptToken)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  getOperationsOverview(token: string) {
+    return request<OperationsOverviewRecord>('/admin/operations', undefined, token);
+  },
+  runOperationsFollowUp(token: string) {
+    return request<{ sent: number; details: string[] }>('/admin/operations/follow-up/run', { method: 'POST' }, token);
   },
   getPositioning(token: string) {
     return request<PositioningOverview>('/positioning', undefined, token);

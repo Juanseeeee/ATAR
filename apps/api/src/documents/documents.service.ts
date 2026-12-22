@@ -15,6 +15,7 @@ import {
   resolveOptionalCompanyId,
 } from '../common/workspace.util';
 import { ConversationsService } from '../conversations/conversations.service';
+import { invoiceLegend, quoteTraceCode } from '../operations/trace';
 import { PrismaService } from '../prisma/prisma.service';
 import { QuotesService } from '../quotes/quotes.service';
 import { RequestsService } from '../requests/requests.service';
@@ -183,7 +184,7 @@ export class DocumentsService {
 
     const lines = this.requestLines(request.items, request);
     const delivery = this.deliveryBlock(request, false);
-    const number = `SP-${shortId(request.id)}`;
+    const number = request.traceCode ?? `SP-${shortId(request.id)}`;
     const buffer = await buildDocumentPdf({
       title: 'Solicitud de pedido',
       number,
@@ -227,7 +228,9 @@ export class DocumentsService {
         })
       : null;
 
-    const number = `COT-${shortId(quote.id)}`;
+    const number =
+      quoteTraceCode(request.traceCode, quote.traceSeq) ??
+      `COT-${shortId(quote.id)}`;
     const buffer = await buildDocumentPdf({
       title: 'Cotización',
       number,
@@ -237,7 +240,7 @@ export class DocumentsService {
           'Válida hasta',
           quote.validUntil ? formatCalendarDate(quote.validUntil) : null,
         ],
-        ['Ref. solicitud', `SP-${shortId(request.id)}`],
+        ['Ref. solicitud', request.traceCode ?? `SP-${shortId(request.id)}`],
       ],
       issuer: party(quote.supplierCompany),
       counterpartLabel: 'Cliente',
@@ -329,7 +332,13 @@ export class DocumentsService {
       number,
       date: order?.issuedAt ?? awarded.updatedAt,
       meta: [
-        ['Ref. cotización', `COT-${shortId(awarded.id)}`],
+        ['Operación', request.traceCode],
+        ['OC del cliente', order?.buyerOrderNumber],
+        [
+          'Ref. cotización',
+          quoteTraceCode(request.traceCode, awarded.traceSeq) ??
+            `COT-${shortId(awarded.id)}`,
+        ],
         [
           'Entrega prometida',
           order?.promisedDate ? formatCalendarDate(order.promisedDate) : null,
@@ -366,6 +375,10 @@ export class DocumentsService {
       total: awarded.amount,
       notes: [
         { title: 'Referencia', text: request.title },
+        {
+          title: 'El proveedor debe incluir en su factura y remito',
+          text: invoiceLegend(request.traceCode, order?.buyerOrderNumber),
+        },
         { title: 'Observaciones', text: order?.notes },
       ],
       signatures: ['Por el comprador', 'Recibido por el proveedor'],

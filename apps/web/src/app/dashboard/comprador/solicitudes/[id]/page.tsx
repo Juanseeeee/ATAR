@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
 import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
+import { OrderTrackingPanel } from '@/components/operations/order-tracking-panel';
 import { IssueOrderDialog } from '@/components/orders/issue-order-dialog';
 import { buyerOrderStep } from '@/lib/order-flow';
 import { SupplierAvatar } from '@/components/quotes/supplier-avatar';
@@ -398,7 +399,7 @@ export default function BuyerRequestDetailPage() {
 
   useEffect(() => {
     setOrderForm({
-      orderNumber: request?.order?.orderNumber ?? '',
+      orderNumber: request?.order?.buyerOrderNumber ?? '',
       promisedDate: toDateInputValue(request?.order?.promisedDate),
       notes: request?.order?.notes ?? '',
     });
@@ -486,13 +487,13 @@ export default function BuyerRequestDetailPage() {
       ISSUE_ORDER:
         'Vas a emitir la orden de compra al proveedor adjudicado. Recien ahi el proveedor puede empezar a preparar el pedido.',
       CONFIRM_RECEIPT:
-        'Vas a confirmar que recibiste el pedido. Esto cierra la operacion como completada.',
+        'Vas a confirmar que recibiste conforme todo lo que está en camino. Si llegó con diferencias, usá "Confirmar recepción" en cada entrega, más abajo.',
     } as const;
 
     const successMessages = {
       START_NEGOTIATION: 'La solicitud paso a negociacion correctamente.',
       ISSUE_ORDER: 'Orden emitida. El proveedor ya puede avanzar con el cumplimiento.',
-      CONFIRM_RECEIPT: 'Confirmaste la recepcion. La operacion quedo completada.',
+      CONFIRM_RECEIPT: 'Confirmaste la recepción. Si queda saldo, lo seguís en "Seguimiento de la orden".',
     } as const;
 
     const confirmed = window.confirm(confirmations[action]);
@@ -532,7 +533,7 @@ export default function BuyerRequestDetailPage() {
       await atarApi.upsertOrder(
         request.id,
         {
-          orderNumber: orderForm.orderNumber || undefined,
+          buyerOrderNumber: orderForm.orderNumber.trim(),
           promisedDate: orderForm.promisedDate || undefined,
           notes: orderForm.notes || undefined,
         },
@@ -788,7 +789,7 @@ export default function BuyerRequestDetailPage() {
                     </span>
                   ) : null}
                   <span>
-                    {formatRequestCode(request?.id ?? requestId)} · creada el {requestCreatedLabel}
+                    {request?.traceCode ?? formatRequestCode(request?.id ?? requestId)} · creada el {requestCreatedLabel}
                   </span>
                 </div>
                 <h1 className="mt-1.5 text-[24px] font-extrabold leading-tight tracking-[-0.03em] text-slate-950 sm:text-[28px]">
@@ -1046,7 +1047,7 @@ export default function BuyerRequestDetailPage() {
                       })}
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                      {request.order.fulfillmentStatus === 'DELIVERED' ? (
+                      {request.order.fulfillmentStatus === 'DELIVERED' || request.order.fulfillmentStatus === 'DISPATCHED' ? (
                         <button
                           className="inline-flex h-10 items-center justify-center rounded-[10px] bg-emerald-500 px-4 text-[13.5px] font-bold text-white transition hover:bg-emerald-600 disabled:opacity-60"
                           disabled={Boolean(progressingAction)}
@@ -1056,6 +1057,9 @@ export default function BuyerRequestDetailPage() {
                           {progressingAction === 'CONFIRM_RECEIPT' ? 'Confirmando…' : 'Confirmar recepción'}
                         </button>
                       ) : null}
+                      <a className="text-[13px] font-semibold text-white underline-offset-4 hover:underline" href="#entregas">
+                        Entregas y facturas
+                      </a>
                       <a className="text-[13px] font-semibold text-white underline-offset-4 hover:underline" href="#orden">
                         Datos de la orden
                       </a>
@@ -1210,6 +1214,17 @@ export default function BuyerRequestDetailPage() {
               )}
             </section>
 
+            {/* ==================== SEGUIMIENTO (trazabilidad y entregas) ==================== */}
+            {request?.order && (request.status === 'ORDER_ISSUED' || request.status === 'COMPLETED') ? (
+              <OrderTrackingPanel
+                refreshKey={`${request.status}-${request.order.fulfillmentStatus}-${request.events?.length ?? 0}`}
+                onChanged={() => {
+                  if (session?.accessToken) void syncRequestState(session.accessToken);
+                }}
+                requestId={request.id}
+              />
+            ) : null}
+
             {/* ==================== DATOS DE LA ORDEN ==================== */}
             {/* El avance del pedido y sus acciones están arriba, en "próximo paso". */}
             {request?.status === 'ORDER_ISSUED' && request?.order ? (
@@ -1219,7 +1234,7 @@ export default function BuyerRequestDetailPage() {
                       <p className="mt-1 text-[12px] text-slate-500">Información operativa para tu registro y el del proveedor.</p>
                       <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <label className="block">
-                          <span className="text-[12px] font-semibold text-slate-500">Número de orden</span>
+                          <span className="text-[12px] font-semibold text-slate-500">Tu número de OC (opcional)</span>
                           <input
                             className="mt-1 w-full rounded-[10px] border border-slate-300 px-3 py-2 text-[13px] text-slate-900 outline-none transition focus:border-[#1f5bff]"
                             onChange={(event) => setOrderForm((form) => ({ ...form, orderNumber: event.target.value }))}

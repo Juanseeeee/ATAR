@@ -62,6 +62,11 @@ const sections: LegalSection[] = [
             respuestas.
           </li>
           <li>
+            <strong>Recepción de mercadería:</strong> nombre, DNI, fecha y hora de quien confirma una entrega con el código QR o
+            el enlace de recepción, y las fotos u observaciones que agregue. Se usan para dejar constancia de la entrega entre
+            comprador y proveedor.
+          </li>
+          <li>
             <strong>Datos de facturación:</strong> información necesaria para cobrar comisiones y planes a los proveedores.
           </li>
           <li>

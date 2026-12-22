@@ -8,6 +8,7 @@ import { DocumentPdfButton } from '@/components/documents/document-pdf-button';
 import { atarApi, type OrderFulfillmentStatus } from '@/lib/atar-api';
 import { LoadingState } from '@/components/ui/spinner';
 import { OrderStepCard } from '@/components/orders/order-step';
+import { OrderTrackingPanel } from '@/components/operations/order-tracking-panel';
 import { SUPPLIER_COUNTERS_REFRESH_EVENT, useSupplierDashboardData } from '@/lib/dashboard-hooks';
 import { supplierOrderStep } from '@/lib/order-flow';
 
@@ -42,10 +43,10 @@ function getNextFulfillmentAction(status: OrderFulfillmentStatus) {
     return { action: 'START_PRODUCTION' as const, label: 'Iniciar preparación' };
   }
   if (status === 'IN_PRODUCTION') {
-    return { action: 'MARK_DISPATCHED' as const, label: 'Marcar como despachado' };
+    return { action: 'MARK_DISPATCHED' as const, label: 'Despachar todo el saldo' };
   }
   if (status === 'DISPATCHED') {
-    return { action: 'MARK_DELIVERED' as const, label: 'Marcar como entregado' };
+    return { action: 'MARK_DELIVERED' as const, label: 'Avisar que llegó al cliente' };
   }
   return null;
 }
@@ -116,8 +117,8 @@ export default function SupplierOrderDetailPage() {
         {
           CONFIRM_ORDER: 'Confirmaste la orden de compra. Le avisamos al comprador.',
           START_PRODUCTION: 'Listo: el comprador ya sabe que lo estás preparando.',
-          MARK_DISPATCHED: 'Marcaste el pedido como despachado. Le avisamos al comprador.',
-          MARK_DELIVERED: 'Marcaste el pedido como entregado. Falta que el comprador confirme la recepción.',
+          MARK_DISPATCHED: 'Despachaste todo el saldo. Mandá la constancia con QR junto con el remito.',
+          MARK_DELIVERED: 'Avisamos al comprador que llegó. Falta que confirme la recepción.',
         }[nextAction.action],
       );
     } catch (updateError) {
@@ -240,6 +241,17 @@ export default function SupplierOrderDetailPage() {
                 ))}
               </dl>
             </div>
+
+            {/* Trazabilidad: entregas parciales, QR, facturas */}
+            <OrderTrackingPanel
+              refreshKey={`${order.fulfillmentStatus}-${request.status}`}
+              className="mt-4"
+              onChanged={() => {
+                void refresh();
+                window.dispatchEvent(new Event(SUPPLIER_COUNTERS_REFRESH_EVENT));
+              }}
+              requestId={requestId}
+            />
 
             {/* Documentos */}
             <div data-tour="order-docs" className="mt-4 rounded-2xl border border-slate-300 bg-white p-4 shadow-sm">

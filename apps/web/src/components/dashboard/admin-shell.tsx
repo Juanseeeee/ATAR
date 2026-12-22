@@ -7,10 +7,11 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useAuth } from '@/components/auth/auth-provider';
 import { clearSession, getUserFullName } from '@/lib/session';
 
-type AdminIconName = 'wallet' | 'factory' | 'cart' | 'gear' | 'chart';
+type AdminIconName = 'wallet' | 'factory' | 'cart' | 'gear' | 'chart' | 'truck';
 
 const ADMIN_NAV: { label: string; href: string; icon: AdminIconName }[] = [
   { label: 'Monetización', href: '/dashboard/admin/monetizacion', icon: 'chart' },
+  { label: 'Operaciones', href: '/dashboard/admin/operaciones', icon: 'truck' },
   { label: 'Facturación', href: '/dashboard/admin/facturacion', icon: 'wallet' },
   { label: 'Proveedores', href: '/dashboard/admin/proveedores', icon: 'factory' },
   { label: 'Compradores', href: '/dashboard/admin/compradores', icon: 'cart' },
@@ -31,6 +32,14 @@ function AdminIcon({ name }: { name: AdminIconName }) {
         <path d="M3 7a2 2 0 012-2h12a2 2 0 012 2v1" {...p} />
         <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2v-6a2 2 0 00-2-2H5" {...p} />
         <path d="M16 13h.01" {...p} strokeWidth={3} />
+      </svg>
+    );
+  }
+  if (name === 'truck') {
+    return (
+      <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24">
+        <path d="M3 6h11v10H3zM14 9h4l3 3v4h-7" {...p} />
+        <path d="M7 19a2 2 0 100-4 2 2 0 000 4zM17 19a2 2 0 100-4 2 2 0 000 4z" {...p} />
       </svg>
     );
   }

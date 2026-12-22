@@ -24,6 +24,9 @@ import {
   resolveSupplierWorkspace,
 } from '../common/workspace.util';
 import { NotificationsService } from '../notifications/notifications.service';
+import { OperationsService } from '../operations/operations.service';
+import { orderTraceCode } from '../operations/trace';
+import { TraceService } from '../operations/trace.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AssignmentsService } from './assignments.service';
 import { AdjustRequestDto } from './dto/adjust-request.dto';
@@ -41,6 +44,8 @@ export class RequestsService {
     private readonly notificationsService: NotificationsService,
     private readonly assignmentsService: AssignmentsService,
     private readonly billingService: BillingService,
+    private readonly trace: TraceService,
+    private readonly operations: OperationsService,
   ) {}
 
   async create(user: AuthUser, dto: CreateRequestDto, activeCompanyId?: string) {
@@ -122,6 +127,8 @@ export class RequestsService {
         buyerCompany: true,
       },
     });
+    // Numero unico de trazabilidad (ATAR-AAAA-NNNNNN) desde la primera consulta.
+    created.traceCode = await this.trace.ensureQuietly(created.id);
 
     // Solicitud dirigida: si el comprador eligio proveedores y la publica, se
     // les avisa. Sin proveedores elegidos sigue siendo mercado abierto (pull).
@@ -745,16 +752,28 @@ export class RequestsService {
       throw new BadRequestException('La solicitud debe estar adjudicada antes de avanzar comercialmente.');
     }
 
-    // Confirmar recepcion solo tiene sentido cuando el proveedor ya marco la
-    // entrega. Es el handshake que cierra el pedido.
-    if (
-      action === 'CONFIRM_RECEIPT' &&
-      request.order?.fulfillmentStatus !== OrderFulfillmentStatus.DELIVERED
-    ) {
-      throw new BadRequestException(
-        'Solo podes confirmar la recepcion cuando el proveedor marco el pedido como entregado.',
-      );
+    // Confirmar recepcion: todo lo que esta en camino llega conforme. Las
+    // entregas parciales, la comision por entrega y el cierre de la orden los
+    // maneja OperationsService (con diferencias se usa el detalle de entregas).
+    if (action === 'CONFIRM_RECEIPT') {
+      if (request.status !== RequestStatus.ORDER_ISSUED || !request.order) {
+        throw new BadRequestException('La orden de compra no está activa.');
+      }
+      await this.operations.confirmAllInTransit(user, id, activeCompanyId);
+      return this.prisma.request.findUnique({
+        where: { id },
+        include: {
+          buyerCompany: true,
+          awardedQuote: { include: { supplierCompany: true } },
+          order: true,
+          quotes: { include: { supplierCompany: true }, orderBy: { createdAt: 'asc' } },
+          events: { orderBy: { createdAt: 'desc' } },
+        },
+      });
     }
+
+    // La OC nace con el codigo de la operacion (ATAR-AAAA-NNNNNN-OC01).
+    const traceCode = action === 'ISSUE_ORDER' ? await this.trace.ensureQuietly(id) : null;
 
     const nextState = this.resolveProgressTransition(request.status, action);
     const eventData = this.buildProgressEvent(action, request.awardedQuote, buyerCompanyName);
@@ -766,7 +785,7 @@ export class RequestsService {
             },
             create: {
               requestId: id,
-              orderNumber: this.generateOrderNumber(id),
+              orderNumber: orderTraceCode(traceCode) ?? this.generateOrderNumber(id),
               fulfillmentStatus: OrderFulfillmentStatus.ISSUED,
             },
             update: {
@@ -862,19 +881,6 @@ export class RequestsService {
       });
     }
 
-    // La operación quedó cerrada (COMPLETED): se genera la comisión de ATAR de
-    // forma idempotente. Best-effort: un fallo de billing no debe tumbar el
-    // cierre de la operación comercial.
-    if (action === 'CONFIRM_RECEIPT' && nextState === RequestStatus.COMPLETED) {
-      try {
-        await this.billingService.generateCommissionForClosedRequest(id);
-      } catch (error) {
-        this.logger.error(
-          `No se pudo generar la comisión de la operación ${id}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-
     return updatedRequest;
   }
 
@@ -901,7 +907,10 @@ export class RequestsService {
       throw new BadRequestException('La orden solo puede editarse cuando la solicitud ya esta emitida.');
     }
 
-    const nextOrderNumber = dto.orderNumber ?? request.order?.orderNumber ?? this.generateOrderNumber(id);
+    // El numero de ATAR no cambia; el del comprador (si usa el suyo) va aparte.
+    const nextOrderNumber =
+      request.order?.orderNumber ?? orderTraceCode(await this.trace.ensureQuietly(id)) ?? this.generateOrderNumber(id);
+    const buyerOrderNumber = (dto.buyerOrderNumber ?? dto.orderNumber)?.trim();
 
     await this.prisma.$transaction([
       this.prisma.purchaseOrder.upsert({
@@ -911,6 +920,7 @@ export class RequestsService {
         create: {
           requestId: id,
           orderNumber: nextOrderNumber,
+          buyerOrderNumber: buyerOrderNumber || null,
           promisedDate: dto.promisedDate ? new Date(dto.promisedDate) : undefined,
           notes: dto.notes,
           fulfillmentStatus: OrderFulfillmentStatus.ISSUED,
@@ -918,7 +928,7 @@ export class RequestsService {
         // fulfillmentStatus NO se toca en el update: lo maneja solo el proveedor
         // via updateFulfillment. El comprador edita unicamente datos operativos.
         update: {
-          orderNumber: nextOrderNumber,
+          ...(buyerOrderNumber !== undefined ? { buyerOrderNumber: buyerOrderNumber || null } : {}),
           promisedDate:
             typeof dto.promisedDate === 'string' ? new Date(dto.promisedDate) : request.order?.promisedDate,
           notes: dto.notes ?? request.order?.notes ?? undefined,
@@ -1046,6 +1056,16 @@ export class RequestsService {
         },
       }),
     ]);
+
+    // "Marcar como despachado" sin detalle: sale todo el saldo en una entrega
+    // (con su QR de recepcion). Las parciales se informan desde el pedido.
+    if (action === 'MARK_DISPATCHED') {
+      await this.operations
+        .dispatchRemaining(id, user.userId, { notify: false })
+        .catch((error: unknown) =>
+          this.logger.warn(`No se pudo registrar la entrega de ${id}: ${error instanceof Error ? error.message : String(error)}`),
+        );
+    }
 
     const updatedRequest = await this.prisma.request.findUnique({
       where: { id },

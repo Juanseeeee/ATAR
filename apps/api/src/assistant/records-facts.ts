@@ -70,6 +70,7 @@ export type FactsQuote = {
 };
 
 export type FactsRequest = {
+  traceCode?: string | null;
   title: string;
   productName: string | null;
   description: string;
@@ -86,10 +87,32 @@ export type FactsRequest = {
   items: Item[];
   order: {
     orderNumber: string;
+    buyerOrderNumber?: string | null;
     fulfillmentStatus: string;
     issuedAt: Date;
     promisedDate: Date | null;
+    deliveries?: Array<{
+      sequence: number;
+      status: string;
+      remitoNumber: string | null;
+      dispatchedAt: Date;
+      receivedAt: Date | null;
+      items: Array<{
+        productName: string;
+        unit: string | null;
+        quantityDispatched: number;
+        quantityReceived: number | null;
+        quantityRejected: number | null;
+      }>;
+    }>;
   } | null;
+};
+
+const DELIVERY_STATUS: Record<string, string> = {
+  IN_TRANSIT: 'en camino',
+  RECEIVED: 'recibida conforme',
+  RECEIVED_WITH_DIFFERENCES: 'recibida con diferencias',
+  REJECTED: 'rechazada',
 };
 
 const day = (value: Date | null | undefined) =>
@@ -118,6 +141,7 @@ export function requestFacts(
       ];
   return {
     solicitud: {
+      codigoOperacion: request.traceCode ?? null,
       titulo: request.title,
       estado: REQUEST_STATUS[request.status] ?? request.status,
       creada: day(request.createdAt),
@@ -142,11 +166,26 @@ export function requestFacts(
       ordenDeCompra: request.order
         ? {
             numero: request.order.orderNumber,
+            numeroDelComprador: request.order.buyerOrderNumber ?? null,
             estado:
               FULFILLMENT[request.order.fulfillmentStatus] ??
               request.order.fulfillmentStatus,
             emitida: day(request.order.issuedAt),
             entregaPrometida: day(request.order.promisedDate),
+            entregas: request.order.deliveries?.map((delivery) => ({
+              numero: `E${String(delivery.sequence).padStart(2, '0')}`,
+              estado: DELIVERY_STATUS[delivery.status] ?? delivery.status,
+              remito: delivery.remitoNumber,
+              despachada: day(delivery.dispatchedAt),
+              recibida: day(delivery.receivedAt),
+              productos: delivery.items.map((item) => ({
+                producto: item.productName,
+                unidad: item.unit,
+                despachado: item.quantityDispatched,
+                recibidoConforme: item.quantityReceived,
+                rechazado: item.quantityRejected,
+              })),
+            })),
           }
         : null,
     },

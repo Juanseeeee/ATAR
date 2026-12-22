@@ -108,6 +108,7 @@ export default function AdminMonetizationPage() {
   const [planDrafts, setPlanDrafts] = useState<Record<string, { priceMonthly: string; name: string; tagline: string; features: string; isActive: boolean }>>({});
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [bonusDraft, setBonusDraft] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -174,6 +175,29 @@ export default function AdminMonetizationPage() {
     try {
       setSettings(await atarApi.updateFeeSettings(value, token));
       setNotice(`Comisión del vendedor: ${pct(value)} para las cotizaciones nuevas.`);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'No pudimos guardar.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function saveBuyerBonus() {
+    if (!token || bonusDraft === null) return;
+    const value = Number(bonusDraft.replace(',', '.'));
+    if (!Number.isFinite(value) || value < 0 || value > 5) {
+      setError('La bonificación tiene que estar entre 0% y 5%.');
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      setSettings(await atarApi.updateBuyerBonus(value, token));
+      setBonusDraft(null);
+      setNotice(
+        value > 0
+          ? `Bonificación al comprador: ${pct(value)} de cada entrega recibida desde ahora.`
+          : 'Bonificación al comprador desactivada.',
+      );
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'No pudimos guardar.');
     } finally {
@@ -293,6 +317,32 @@ export default function AdminMonetizationPage() {
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
                     Aplica solo si la venta la atiende un vendedor. Cada cotización congela el % del momento.
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Bonificación al comprador (la financia ATAR)</p>
+                  <div className="mt-1 flex items-center gap-2">
+                    <input
+                      className="h-9 w-20 rounded-lg border border-slate-300 px-2 text-right text-sm"
+                      inputMode="decimal"
+                      onChange={(event) => setBonusDraft(event.target.value)}
+                      value={bonusDraft ?? String(settings.buyerBonusPercent ?? 0).replace('.', ',')}
+                    />
+                    <span className="text-sm text-slate-600">%</span>
+                    <button
+                      className="h-9 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+                      disabled={savingSettings || bonusDraft === null}
+                      onClick={() => void saveBuyerBonus()}
+                      type="button"
+                    >
+                      Guardar
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Saldo a favor del comprador sobre el neto de cada entrega que confirma dentro de ATAR. 0% = apagada.
+                    {settings.platformFeePercent !== null && (settings.buyerBonusPercent ?? 0) >= settings.platformFeePercent
+                      ? ' Ojo: hoy supera o iguala la comisión de ATAR.'
+                      : ''}
                   </p>
                 </div>
               </div>

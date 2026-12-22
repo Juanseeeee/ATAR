@@ -514,6 +514,7 @@ export class AdvisorService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         status: true,
         createdAt: true,
         items: { select: { productName: true } },
@@ -556,7 +557,7 @@ export class AdvisorService {
           hint,
           requests.map((r) => ({
             ...r,
-            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')}`,
+            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${r.traceCode ?? ''}`,
           })),
         )[0]) ||
       requests[0];
@@ -693,6 +694,7 @@ export class AdvisorService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         status: true,
         items: { select: { productName: true } },
         order: { select: { fulfillmentStatus: true } },
@@ -709,14 +711,15 @@ export class AdvisorService {
       cancel
         ? CANCELLABLE.includes(r.status)
         : r.status === RequestStatus.ORDER_ISSUED &&
-          r.order?.fulfillmentStatus === OrderFulfillmentStatus.DELIVERED;
+          (r.order?.fulfillmentStatus === OrderFulfillmentStatus.DELIVERED ||
+            r.order?.fulfillmentStatus === OrderFulfillmentStatus.DISPATCHED);
     const hint = result.request_hint?.trim();
     const named = hint
       ? rankSupplierMatches(
           hint,
           requests.map((r) => ({
             ...r,
-            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')}`,
+            name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${r.traceCode ?? ''}`,
           })),
         )[0]
       : undefined;
@@ -780,7 +783,14 @@ export class AdvisorService {
       where: { id: requestId, buyerCompanyId },
       include: {
         items: { orderBy: { position: 'asc' } },
-        order: true,
+        order: {
+          include: {
+            deliveries: {
+              include: { items: true },
+              orderBy: { sequence: 'asc' },
+            },
+          },
+        },
         quotes: {
           where: {
             status: {

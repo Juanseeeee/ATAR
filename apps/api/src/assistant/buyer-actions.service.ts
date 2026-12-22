@@ -84,6 +84,7 @@ function dateLabel(value: Date | string) {
 function pickRequest<
   T extends {
     title: string;
+    traceCode?: string | null;
     createdAt: Date;
     items: { productName: string }[];
   },
@@ -94,7 +95,7 @@ function pickRequest<
     words,
     requests.map((r) => ({
       ...r,
-      name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${MONTHS[r.createdAt.getMonth()]}`,
+      name: `${r.title} ${r.items.map((i) => i.productName).join(' ')} ${MONTHS[r.createdAt.getMonth()]} ${r.traceCode ?? ''}`,
     })),
   )[0];
 }
@@ -168,6 +169,7 @@ export class BuyerActionsService {
         select: {
           id: true,
           title: true,
+          traceCode: true,
           status: true,
           order: { select: { fulfillmentStatus: true } },
           awardedQuote: {
@@ -287,6 +289,7 @@ export class BuyerActionsService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         createdAt: true,
         items: {
           orderBy: { position: 'asc' },
@@ -340,6 +343,7 @@ export class BuyerActionsService {
         request: {
           select: {
             title: true,
+            traceCode: true,
             createdAt: true,
             items: { select: { productName: true } },
           },
@@ -429,6 +433,7 @@ export class BuyerActionsService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         createdAt: true,
         dueDate: true,
         items: {
@@ -547,6 +552,7 @@ export class BuyerActionsService {
       select: {
         id: true,
         title: true,
+        traceCode: true,
         createdAt: true,
         awardedQuoteId: true,
         items: { select: { productName: true } },
