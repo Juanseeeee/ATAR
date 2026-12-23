@@ -457,6 +457,8 @@ export type RegisterPayload = {
   /** Solo para vendedor: empresa a la que pide sumarse. */
   companyId?: string;
   role: Extract<MembershipRole, 'BUYER' | 'SUPPLIER' | 'SELLER'>;
+  /** CUIT de la empresa (opcional): se valida con ARCA. */
+  taxId?: string;
 };
 
 export type SupplierDirectoryCompany = {
@@ -933,9 +935,24 @@ export type HomeBriefingItemRecord = {
   detail?: string;
 };
 
+/** "Pedidos en proceso": un pedido que necesita atención y por qué. */
+export type InProcessOrderRecord = {
+  requestId: string;
+  traceCode: string | null;
+  title: string;
+  counterpart: string;
+  /** dispatch: orden confirmada sin despachar; receipt: remito enviado sin confirmación del cliente. */
+  reason: 'dispatch' | 'receipt';
+  label: string;
+  days: number;
+  deliveryCode: string | null;
+  href: string;
+};
+
 export type HomeBriefingRecord = {
   profile: 'buyer' | 'seller' | 'company';
   items: HomeBriefingItemRecord[];
+  inProcess?: InProcessOrderRecord[];
 };
 
 export type SellerDailySummaryRecord = {
@@ -1188,10 +1205,26 @@ export type CompanyDocumentDataRecord = {
   legalName: string | null;
   taxId: string | null;
   taxCondition: string | null;
+  /** Cuándo ARCA confirmó el CUIT (null: sin verificar). */
+  taxVerifiedAt?: string | null;
   address: string | null;
   city: string | null;
   province: string | null;
   logoUrl: string | null;
+};
+
+/** Datos de un CUIT según ARCA. */
+export type ArcaPersonRecord = {
+  taxId: string;
+  legalName: string;
+  personType: 'FISICA' | 'JURIDICA' | null;
+  status: string | null;
+  taxCondition: string;
+  address: string | null;
+  city: string | null;
+  province: string | null;
+  postalCode: string | null;
+  activity: string | null;
 };
 
 export type CompanyDocumentDataPayload = Partial<
@@ -2839,6 +2872,17 @@ export const atarApi = {
   },
   searchLocalities(query: string) {
     return request<LocalityRecord[]>(`/locations/search${buildQuery({ q: query })}`);
+  },
+  /** ¿Está configurada la consulta a ARCA? */
+  getArcaStatus(token: string) {
+    return request<{ configured: boolean }>('/arca/status', undefined, token);
+  },
+  /** Verifica el CUIT con ARCA y guarda razón social, IVA y domicilio fiscal. */
+  verifyCompanyTax(side: 'buyer' | 'supplier', taxId: string, token: string) {
+    return request<{ company: CompanyDocumentDataRecord; person: ArcaPersonRecord }>(`/arca/verify-company?side=${side}`, {
+      method: 'POST',
+      body: JSON.stringify({ taxId }),
+    }, token);
   },
   getDocumentData(side: 'buyer' | 'supplier', token: string) {
     return request<CompanyDocumentDataRecord>(`/companies/document-data?side=${side}`, undefined, token);

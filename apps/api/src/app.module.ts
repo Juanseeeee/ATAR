@@ -14,6 +14,7 @@ import { CompaniesModule } from './companies/companies.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { LocationsModule } from './locations/locations.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ArcaModule } from './arca/arca.module';
 import { OperationsModule } from './operations/operations.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QuotesModule } from './quotes/quotes.module';
@@ -43,6 +44,7 @@ import { UsersModule } from './users/users.module';
     LocationsModule,
     NotificationsModule,
     OperationsModule,
+    ArcaModule,
     RepresentationModule,
     RequestsModule,
     QuotesModule,

@@ -9,12 +9,14 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PasswordResetService } from './password-reset.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { ArcaModule } from '../arca/arca.module';
 
 @Module({
   imports: [
     ConfigModule,
     PrismaModule,
     UsersModule,
+    ArcaModule,
     PassportModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

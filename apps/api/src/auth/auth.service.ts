@@ -16,6 +16,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { CompanyTaxService } from '../arca/company-tax.service';
+import { formatCuit, isValidCuit } from '../arca/cuit';
 
 @Injectable()
 export class AuthService {
@@ -23,6 +25,7 @@ export class AuthService {
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
+    private readonly companyTax: CompanyTaxService,
   ) {}
 
   /** Invitacion valida (no aceptada, no revocada, no vencida) o error. */
@@ -91,6 +94,11 @@ export class AuthService {
       throw new ConflictException('Ya existe un usuario registrado con ese email.');
     }
 
+    const taxId = dto.taxId?.trim() ? dto.taxId.trim() : undefined;
+    if (taxId && !isValidCuit(taxId)) {
+      throw new BadRequestException('El CUIT no es válido. Revisá los 11 números.');
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     // El vendedor ya no se registra solo: lo da de alta su empresa desde
@@ -110,6 +118,21 @@ export class AuthService {
       companyType: dto.companyType as CompanyType,
       role: dto.role as MembershipRole,
     });
+
+    if (taxId) {
+      const membership = await this.prisma.membership.findFirst({
+        where: { userId: user.id },
+        select: { companyId: true },
+      });
+      if (membership) {
+        await this.prisma.company.update({
+          where: { id: membership.companyId },
+          data: { taxId: formatCuit(taxId) },
+        });
+        // Con ARCA configurada completa razón social, IVA y domicilio (sin demorar el alta).
+        void this.companyTax.verifyOnRegister(membership.companyId, taxId);
+      }
+    }
 
     return this.buildAuthResponse(user);
   }

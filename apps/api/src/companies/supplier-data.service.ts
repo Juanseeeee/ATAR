@@ -21,6 +21,7 @@ import {
   UpdateCompanyDocumentDataDto,
   UpdateCompanyLocationDto,
 } from './dto/supplier-data.dto';
+import { cuitDigits, formatCuit, isValidCuit } from '../arca/cuit';
 
 const MAX_REFERENCE_PRICES = 200;
 
@@ -31,6 +32,7 @@ const DOCUMENT_DATA_SELECT = {
   legalName: true,
   taxId: true,
   taxCondition: true,
+  taxVerifiedAt: true,
   address: true,
   city: true,
   province: true,
@@ -122,7 +124,7 @@ export class SupplierDataService {
     const workspace = resolveWorkspace(user, side, activeCompanyId);
     if (side === 'supplier') assertManager(workspace);
     const text = (value: string) => (value.trim() ? value.trim() : null);
-    const data: Record<string, string | null> = {};
+    const data: Record<string, string | Date | null> = {};
     for (const key of [
       'legalName',
       'taxId',
@@ -131,6 +133,23 @@ export class SupplierDataService {
     ] as const) {
       const value = dto[key];
       if (value !== undefined) data[key] = text(value);
+    }
+    if (data.taxId !== undefined) {
+      const current = await this.prisma.company.findUnique({
+        where: { id: workspace.companyId },
+        select: { taxId: true, country: true },
+      });
+      const next = typeof data.taxId === 'string' ? data.taxId : null;
+      if (next && current?.country === 'AR' && !isValidCuit(next)) {
+        throw new BadRequestException(
+          'El CUIT no es válido. Revisá los 11 números.',
+        );
+      }
+      if (next) data.taxId = formatCuit(next);
+      // Cambiar el CUIT a mano deja la empresa sin verificar.
+      if (cuitDigits(next) !== cuitDigits(current?.taxId)) {
+        data.taxVerifiedAt = null;
+      }
     }
     return this.prisma.company.update({
       where: { id: workspace.companyId },

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/auth-provider';
 import { ApiError, atarApi, type RegisterPayload } from '@/lib/atar-api';
+import { formatCuit, isValidCuit } from '@/lib/cuit';
 import { getDefaultDashboardPath, loadSession } from '@/lib/session';
 
 /**
@@ -115,6 +116,7 @@ export default function AccessPanel() {
     firstName: '',
     lastName: '',
     companyName: '',
+    taxId: '',
     email: '',
     password: '',
     role: requestedProfile ?? ('BUYER' as ProfileValue),
@@ -170,6 +172,11 @@ export default function AccessPanel() {
     setError(null);
     setMessage(null);
 
+    if (mode === 'register' && form.taxId.trim() && !isValidCuit(form.taxId)) {
+      setError('El CUIT no es válido: revisá los 11 números (o dejalo vacío y lo cargás después).');
+      return;
+    }
+
     try {
       const email = form.email.trim().toLowerCase();
       const password = form.password.trim();
@@ -185,6 +192,7 @@ export default function AccessPanel() {
               role: form.role,
               companyName: form.companyName,
               companyType,
+              taxId: form.taxId.trim() || undefined,
             });
       const destination = getDefaultDashboardPath(response.user);
 
@@ -222,11 +230,22 @@ export default function AccessPanel() {
               ? 'Ingresá a tu cuenta para continuar.'
               : 'Completá tus datos para continuar.'}
           </p>
-          {isSellerEntry || mode === 'register' ? (
-            <p className="mt-3 rounded-xl bg-emerald-50 px-3 py-2 text-[12px] leading-4 text-emerald-800">
-              ¿Sos vendedor? No hace falta registrarte: tu empresa te da de alta y te llega un link para crear tu
-              contraseña. Después ingresás acá con tu email.
-            </p>
+          {isSellerEntry || (mode === 'register' && form.role === 'SUPPLIER') ? (
+            <div className="mt-3 flex w-full flex-col items-center gap-2 rounded-xl border-2 border-emerald-200 bg-emerald-50 px-3 py-2.5 text-[13px] leading-5 text-emerald-900 sm:flex-row sm:text-left">
+              <span className="flex-1">
+                <b>¿Sos vendedor de una empresa proveedora?</b> No hace falta registrarte: tu empresa te da de alta y te
+                llega un link para crear tu contraseña.
+              </span>
+              {mode === 'register' ? (
+                <button
+                  className="shrink-0 rounded-lg bg-emerald-600 px-3.5 py-2 text-[13px] font-semibold text-white transition hover:bg-emerald-700"
+                  onClick={() => setMode('login')}
+                  type="button"
+                >
+                  Ingresar como vendedor
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
@@ -327,7 +346,7 @@ export default function AccessPanel() {
                   value={form.lastName}
                 />
               </label>
-              <label className="space-y-2 text-xs font-semibold text-slate-700 sm:col-span-2">
+              <label className="space-y-2 text-xs font-semibold text-slate-700">
                   <span>{form.role === 'SUPPLIER' ? 'Nombre de tu empresa' : 'Empresa'}</span>
                   <input
                     className="h-11 w-full rounded-[14px] border border-slate-200 bg-white px-4 text-sm text-slate-950 outline-none transition focus:border-indigo-500"
@@ -337,6 +356,24 @@ export default function AccessPanel() {
                     value={form.companyName}
                   />
                 </label>
+              <label className="space-y-2 text-xs font-semibold text-slate-700">
+                <span>
+                  CUIT de la empresa <span className="font-normal text-slate-500">(opcional)</span>
+                </span>
+                <input
+                  className={`h-11 w-full rounded-[14px] border bg-white px-4 text-sm text-slate-950 outline-none transition focus:border-indigo-500 ${form.taxId.trim() && !isValidCuit(form.taxId) ? 'border-rose-400' : 'border-slate-200'}`}
+                  inputMode="numeric"
+                  onBlur={() => (isValidCuit(form.taxId) ? updateField('taxId', formatCuit(form.taxId)) : undefined)}
+                  onChange={(event) => updateField('taxId', event.target.value)}
+                  placeholder="30-12345678-9"
+                  value={form.taxId}
+                />
+                <span className="block text-[11px] font-normal leading-4 text-slate-500">
+                  {form.taxId.trim() && !isValidCuit(form.taxId)
+                    ? 'Revisá los 11 números.'
+                    : 'Con tu CUIT verificamos tu empresa en ARCA y completamos los datos fiscales.'}
+                </span>
+              </label>
 
               <button
                 aria-pressed={form.hybrid}

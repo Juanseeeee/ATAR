@@ -11,8 +11,13 @@ import {
   QuoteStatus,
   RequestEventType,
   RequestStatus,
+  SettlementStatus,
 } from '@prisma/client';
 import { AuthUser } from '../auth/auth-user.interface';
+import {
+  BILLING_BLOCK_QUOTES_DAYS,
+  BILLING_BLOCKED_MESSAGE,
+} from '../billing/billing.constants';
 import { BillingService } from '../billing/billing.service';
 import { feeBreakdown, grossUnitPrice } from '../billing/fees';
 import { resolveCompanyId, resolveOptionalCompanyId, resolveSupplierWorkspace } from '../common/workspace.util';
@@ -34,6 +39,7 @@ export class QuotesService {
 
   async create(user: AuthUser, requestId: string, dto: CreateQuoteDto, activeCompanyId?: string) {
     const supplierCompanyId = this.getCompanyIdForRole(user, MembershipRole.SUPPLIER, activeCompanyId);
+    await this.assertNotBlockedForDebt(supplierCompanyId);
     const supplierCompanyName = await this.getCompanyNameById(supplierCompanyId);
 
     const request = await this.prisma.request.findUnique({
@@ -325,6 +331,23 @@ export class QuotesService {
         technicalComment: quote.technicalComment,
       },
     });
+  }
+
+  /**
+   * Proveedor con una liquidacion de ATAR vencida hace mas de 30 dias: no
+   * puede enviar cotizaciones nuevas hasta regularizar (las ya enviadas siguen).
+   */
+  private async assertNotBlockedForDebt(companyId: string) {
+    const limit = new Date(Date.now() - BILLING_BLOCK_QUOTES_DAYS * 24 * 60 * 60 * 1000);
+    const blocking = await this.prisma.billingSettlement.findFirst({
+      where: {
+        companyId,
+        status: { in: [SettlementStatus.ISSUED, SettlementStatus.PARTIALLY_PAID, SettlementStatus.OVERDUE] },
+        dueAt: { lt: limit },
+      },
+      select: { id: true },
+    });
+    if (blocking) throw new ForbiddenException(BILLING_BLOCKED_MESSAGE);
   }
 
   async findMine(user: AuthUser, activeCompanyId?: string) {

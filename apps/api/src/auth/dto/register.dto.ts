@@ -35,4 +35,9 @@ export class RegisterDto {
   @IsOptional()
   @IsString()
   city?: string;
+
+  /** CUIT de la empresa (opcional): con ARCA configurada se completan los datos fiscales. */
+  @IsOptional()
+  @IsString()
+  taxId?: string;
 }
