@@ -8,6 +8,7 @@ import {
   atarApi,
   type ConversationRecord,
   type HomeBriefingRecord,
+  type InProcessOrderRecord,
   type QuoteRecord,
   type ReferencePriceRecord,
   type RepresentationRequestRecord,
@@ -59,7 +60,8 @@ const SUMMARY_DAY_KEY = 'atar:seller:summary-day';
 type Entry =
   | { id: string; kind: 'text'; role: 'user' | 'assistant'; text: string }
   | { id: string; kind: 'card'; card: SellerAdvisorCardRecord }
-  | { id: string; kind: 'suggestions'; items: string[] };
+  | { id: string; kind: 'suggestions'; items: string[] }
+  | { id: string; kind: 'in_process'; orders: InProcessOrderRecord[] };
 
 const NARROW_QUERY = '(max-width: 639px)';
 /** Pantalla de celular (para textos más cortos donde no entran). */
@@ -432,6 +434,23 @@ export default function SellerAdvisor({
     void sendTurn(value);
   }
 
+  /** Botón "Pedidos en proceso": la lista de los que necesitan atención, cada uno con su botón. */
+  function showInProcess() {
+    voice.stopSpeaking();
+    const orders = briefing?.inProcess ?? [];
+    const toDispatch = orders.filter((order) => order.reason === 'dispatch').length;
+    const toReceive = orders.length - toDispatch;
+    const parts = [
+      toDispatch ? `${toDispatch === 1 ? '1 orden confirmada' : `${toDispatch} órdenes confirmadas`} sin avanzar con la entrega` : null,
+      toReceive ? `${toReceive === 1 ? '1 remito enviado' : `${toReceive} remitos enviados`} sin la confirmación del cliente` : null,
+    ].filter(Boolean);
+    const reply = orders.length
+      ? `Tenés ${parts.join(' y ')}. Tocá un pedido para resolverlo.`
+      : 'No tenés pedidos en proceso que necesiten atención. Está todo al día.';
+    append({ id: newId(), kind: 'text', role: 'assistant', text: reply }, ...(orders.length ? [{ id: newId(), kind: 'in_process' as const, orders }] : []));
+    void voice.speak(reply);
+  }
+
   function reset() {
     voice.stopSpeaking();
     setEntries([]);
@@ -476,6 +495,14 @@ export default function SellerAdvisor({
               >
                 <Icon className="h-4 w-4" name={voice.voiceOn ? 'speaker' : 'mute'} />
                 <span className="hidden sm:inline">{voice.voiceOn ? 'Voz activada' : 'Voz apagada'}</span>
+              </button>
+            ) : null}
+            {started ? (
+              <button className="inline-flex h-9 items-center gap-1.5 rounded-lg border-2 border-indigo-300 bg-white px-2.5 text-[14px] font-semibold text-indigo-700 hover:border-indigo-500" onClick={showInProcess} type="button">
+                <Icon className="h-4 w-4" name="box" />
+                <span className="hidden sm:inline">Pedidos en proceso</span>
+                <span className="sm:hidden">Pedidos</span>
+                {briefing?.inProcess?.length ? <span className="rounded-full bg-amber-100 px-1.5 text-[12px] font-bold text-amber-800">{briefing.inProcess.length}</span> : null}
               </button>
             ) : null}
             {started ? (
@@ -531,7 +558,9 @@ export default function SellerAdvisor({
                 />
               </div>
 
-              <div className="mt-5 grid w-full max-w-[1065px] gap-3 sm:mt-7 sm:grid-cols-2 sm:gap-4 [@media(max-height:960px)]:mt-4" data-tour="advisor-start">
+              <InProcessButton count={briefing?.inProcess?.length ?? null} onClick={showInProcess} />
+
+              <div className="mt-4 grid w-full max-w-[1065px] gap-3 sm:mt-5 sm:grid-cols-2 sm:gap-4 [@media(max-height:960px)]:mt-3" data-tour="advisor-start">
                 <ProfileTalkCard
                   disabled={!voice.canDictate || working}
                   icon={<Icon className="h-7 w-7 sm:h-9 sm:w-9" name="mic" />}
@@ -562,6 +591,10 @@ export default function SellerAdvisor({
               {entries.map((entry) =>
                 entry.kind === 'text' ? (
                   <Bubble from={entry.role} key={entry.id} text={entry.text} />
+                ) : entry.kind === 'in_process' ? (
+                  <div className="pl-0 sm:pl-[52px]" key={entry.id}>
+                    <InProcessList orders={entry.orders} />
+                  </div>
                 ) : entry.kind === 'suggestions' ? (
                   entry.id === lastSuggestionsId && !busy ? (
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-[52px]" key={entry.id}>
@@ -1324,3 +1357,63 @@ function VoiceStage({
   );
 }
 
+
+/** "Pedidos en proceso" en el inicio: botón ancho con la cantidad que necesita atención. */
+function InProcessButton({ count, onClick }: { count: number | null; onClick: () => void }) {
+  const pending = (count ?? 0) > 0;
+  return (
+    <button
+      className={`group mt-5 flex w-full max-w-[1065px] items-center gap-3 rounded-2xl border-2 bg-white px-4 py-3 text-left shadow-[0_10px_24px_-16px_rgba(15,23,42,0.45)] transition hover:-translate-y-0.5 sm:mt-6 sm:gap-4 sm:px-5 [@media(max-height:960px)]:mt-4 ${pending ? 'border-amber-300 hover:border-amber-400' : 'border-indigo-200 hover:border-indigo-400'}`}
+      onClick={onClick}
+      type="button"
+    >
+      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${pending ? 'bg-amber-100 text-amber-800' : 'bg-indigo-50 text-indigo-600'}`}>
+        <Icon className="h-6 w-6" name="box" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[17px] font-bold text-slate-950 sm:text-[18px]">Pedidos en proceso</span>
+        <span className="block text-[13.5px] leading-snug text-slate-600 sm:text-[14.5px]">
+          {count === null ? 'Órdenes para despachar y remitos sin confirmar' : pending ? `${count === 1 ? '1 pedido necesita' : `${count} pedidos necesitan`} tu atención` : 'Todo al día: no hay pedidos trabados'}
+        </span>
+      </span>
+      {pending ? <span className="rounded-full bg-amber-500 px-2.5 py-0.5 text-[15px] font-extrabold text-white">{count}</span> : null}
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 transition group-hover:translate-x-0.5">
+        <Icon className="h-5 w-5" name="arrow" />
+      </span>
+    </button>
+  );
+}
+
+/** Lista de "Pedidos en proceso": cada pedido con el motivo y un botón para abrirlo. */
+function InProcessList({ orders }: { orders: InProcessOrderRecord[] }) {
+  return (
+    <div className="space-y-2">
+      {orders.map((order) => (
+        <div
+          className={`flex flex-col gap-2 rounded-2xl border-2 bg-white p-3 sm:flex-row sm:items-center sm:gap-4 sm:p-4 ${order.reason === 'dispatch' ? 'border-amber-200' : 'border-sky-200'}`}
+          key={`${order.requestId}-${order.deliveryCode ?? 'saldo'}`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full px-2 py-0.5 text-[11.5px] font-bold ${order.reason === 'dispatch' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
+                {order.reason === 'dispatch' ? 'Falta despachar' : 'Falta confirmación del cliente'}
+              </span>
+              {order.traceCode ? <span className="text-[12px] font-semibold text-slate-500">{order.traceCode}</span> : null}
+            </p>
+            <p className="mt-1 truncate text-[15px] font-semibold text-slate-900">{order.title}</p>
+            <p className="text-[13px] text-slate-600">
+              {order.counterpart} · {order.label}
+              {order.days > 0 ? ` · hace ${order.days === 1 ? '1 día' : `${order.days} días`}` : ' · hoy'}
+            </p>
+          </div>
+          <Link
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-[14px] font-semibold text-white transition hover:bg-indigo-700"
+            href={order.href}
+          >
+            {order.reason === 'dispatch' ? 'Informar despacho' : 'Ver la entrega'} →
+          </Link>
+        </div>
+      ))}
+    </div>
+  );
+}

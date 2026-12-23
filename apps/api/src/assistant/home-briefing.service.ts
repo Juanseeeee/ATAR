@@ -38,9 +38,27 @@ export type BriefingItem = {
   detail?: string;
 };
 
+/** Un pedido del botón "Pedidos en proceso": por qué necesita atención. */
+export type InProcessOrder = {
+  requestId: string;
+  traceCode: string | null;
+  title: string;
+  /** Cliente (para el proveedor). */
+  counterpart: string;
+  /** dispatch: orden confirmada sin despachar; receipt: remito enviado sin confirmación del cliente. */
+  reason: 'dispatch' | 'receipt';
+  label: string;
+  /** Días desde la última novedad (confirmación o despacho). */
+  days: number;
+  deliveryCode: string | null;
+  href: string;
+};
+
 export type HomeBriefing = {
   profile: 'buyer' | 'seller' | 'company';
   items: BriefingItem[];
+  /** Pedidos en proceso que necesitan atención (proveedor y vendedor). */
+  inProcess?: InProcessOrder[];
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -291,10 +309,12 @@ export class HomeBriefingService {
     }
 
     const row = (r: OrderRow) => this.orderFact(r, 'supplier');
+    const inProcess = this.inProcess(open, now);
     return {
       briefing: {
         profile: manager ? 'company' : 'seller',
         items,
+        inProcess,
       } satisfies HomeBriefing,
       facts: {
         alcance: manager
@@ -306,6 +326,13 @@ export class HomeBriefingService {
           entregasSinConfirmar: `Entregas en camino hace más de ${RECEIPT_DAYS} días sin que el cliente confirme la recepción`,
           atrasados: 'Fecha de entrega prometida ya vencida',
         },
+        pedidosEnProceso: inProcess.map((item) => ({
+          codigo: item.traceCode,
+          pedido: item.title,
+          cliente: item.counterpart,
+          motivo: item.label,
+          dias: item.days,
+        })),
         ordenesSinConfirmar: unconfirmed.slice(0, MAX_LISTED).map(row),
         produccionSinAvance: stalled.slice(0, MAX_LISTED).map(row),
         atrasados: overdue.slice(0, MAX_LISTED).map(row),
@@ -575,6 +602,59 @@ export class HomeBriefingService {
   // ------------------------------------------------------------ comunes
 
   /** Última novedad del pedido: la orden o su último despacho. */
+  /**
+   * "Pedidos en proceso": orden confirmada que no avanzó a la entrega (hay
+   * que despachar) y remitos enviados que el cliente todavía no confirmó.
+   * Los más viejos primero.
+   */
+  private inProcess(open: OrderRow[], now: number): InProcessOrder[] {
+    const list: InProcessOrder[] = [];
+    const days = (from: Date) =>
+      Math.max(0, Math.floor((now - from.getTime()) / DAY));
+    for (const r of open) {
+      const order = r.order;
+      if (!order) continue;
+      const base = {
+        requestId: r.id,
+        traceCode: r.traceCode,
+        title: r.title,
+        counterpart: r.buyerCompany.name,
+        href: `/dashboard/proveedor/pedidos/${r.id}#entregas`,
+      };
+      const inTransit = order.deliveries.filter(
+        (d) => d.status === DeliveryStatus.IN_TRANSIT,
+      );
+      for (const d of inTransit) {
+        const code = `E${String(d.sequence).padStart(2, '0')}`;
+        list.push({
+          ...base,
+          reason: 'receipt',
+          label: `Remito ${code} enviado: falta que el cliente confirme la recepción`,
+          days: days(d.dispatchedAt),
+          deliveryCode: code,
+        });
+      }
+      const preparing =
+        order.fulfillmentStatus === OrderFulfillmentStatus.CONFIRMED ||
+        order.fulfillmentStatus === OrderFulfillmentStatus.IN_PRODUCTION;
+      if (preparing && inTransit.length === 0) {
+        const partial = order.deliveries.some((d) => d.receivedAt);
+        list.push({
+          ...base,
+          reason: 'dispatch',
+          label: partial
+            ? 'Entrega parcial recibida: falta despachar el saldo'
+            : order.fulfillmentStatus === OrderFulfillmentStatus.CONFIRMED
+              ? 'Orden confirmada: falta avanzar con la entrega'
+              : 'En producción: falta informar el despacho',
+          days: days(this.lastMove(r)),
+          deliveryCode: null,
+        });
+      }
+    }
+    return list.sort((a, b) => b.days - a.days);
+  }
+
   private lastMove(r: OrderRow) {
     const order = r.order!;
     return order.deliveries.reduce(

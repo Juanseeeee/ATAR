@@ -7,6 +7,7 @@ import {
 import {
   BillingPeriodStatus,
   CommissionStatus,
+  MembershipRole,
   NotificationType,
   Prisma,
   SettlementStatus,
@@ -17,7 +18,10 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   BILLING_COMPANY_HREF,
+  BILLING_BLOCK_QUOTES_DAYS,
   BILLING_DUE_SOON_DAYS,
+  BILLING_OVERDUE_ADMIN_DAYS,
+  BILLING_OVERDUE_REMINDER_DAYS,
   BILLING_MANAGER_ROLES,
 } from './billing.constants';
 import { formatMoneyLabel, roundMoney } from './billing.util';
@@ -32,6 +36,88 @@ export class BillingSettlementsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  /**
+   * Seguimiento de una liquidación vencida (una vez cada paso, con
+   * FollowUpLog): recordatorio semanal al proveedor, aviso a los
+   * administradores de ATAR a los 15 días y aviso de bloqueo a los 30.
+   */
+  private async overdueFollowUps(
+    settlement: {
+      id: string;
+      companyId: string;
+      documentNumber: string | null;
+      grandTotal: number;
+      currency: string;
+    },
+    due: Date,
+    now: Date,
+  ) {
+    const days = Math.floor((now.getTime() - due.getTime()) / (24 * 60 * 60 * 1000));
+    const amount = formatMoneyLabel(settlement.grandTotal, settlement.currency);
+    const once = async (key: string) => {
+      try {
+        await this.prisma.followUpLog.create({ data: { key } });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const week = Math.floor(days / BILLING_OVERDUE_REMINDER_DAYS);
+    if (week >= 1 && days < BILLING_BLOCK_QUOTES_DAYS && (await once(`settlement-overdue:${settlement.id}:w${week}`))) {
+      const left = BILLING_BLOCK_QUOTES_DAYS - days;
+      await this.safeNotify(() =>
+        this.notifications.createForCompany({
+          companyId: settlement.companyId,
+          roles: BILLING_MANAGER_ROLES,
+          type: NotificationType.BILLING_SETTLEMENT_OVERDUE,
+          title: `Recordatorio: liquidación ${settlement.documentNumber ?? ''} vencida`.trim(),
+          detail: `La liquidación por ${amount} venció hace ${days} días. Si no se regulariza en ${left} ${left === 1 ? 'día' : 'días'}, no vas a poder enviar cotizaciones nuevas.`,
+          href: BILLING_COMPANY_HREF,
+          metadata: { settlementId: settlement.id, reminder: week },
+        }),
+      );
+    }
+
+    if (days >= BILLING_OVERDUE_ADMIN_DAYS && (await once(`settlement-overdue-admin:${settlement.id}`))) {
+      const company = await this.prisma.company.findUnique({
+        where: { id: settlement.companyId },
+        select: { name: true },
+      });
+      const admins = await this.prisma.membership.findMany({
+        where: { role: MembershipRole.ADMIN },
+        select: { userId: true, companyId: true },
+      });
+      if (admins.length) {
+        await this.safeNotify(() =>
+          this.notifications.createForUsers({
+            companyId: admins[0].companyId,
+            userIds: Array.from(new Set(admins.map((admin) => admin.userId))),
+            type: NotificationType.BILLING_SETTLEMENT_OVERDUE,
+            title: `${company?.name ?? 'Un proveedor'} no pagó su liquidación`,
+            detail: `La liquidación ${settlement.documentNumber ?? ''} por ${amount} lleva ${days} días vencida. A los ${BILLING_BLOCK_QUOTES_DAYS} días se bloquean sus cotizaciones nuevas.`,
+            href: '/dashboard/admin/facturacion',
+            metadata: { settlementId: settlement.id, admin: true },
+          }),
+        );
+      }
+    }
+
+    if (days >= BILLING_BLOCK_QUOTES_DAYS && (await once(`settlement-blocked:${settlement.id}`))) {
+      await this.safeNotify(() =>
+        this.notifications.createForCompany({
+          companyId: settlement.companyId,
+          roles: BILLING_MANAGER_ROLES,
+          type: NotificationType.BILLING_SETTLEMENT_OVERDUE,
+          title: 'Cotizaciones bloqueadas por deuda',
+          detail: `La liquidación por ${amount} lleva ${days} días vencida. Hasta regularizar el pago no podés enviar cotizaciones nuevas.`,
+          href: BILLING_COMPANY_HREF,
+          metadata: { settlementId: settlement.id, blocked: true },
+        }),
+      );
+    }
+  }
 
   private assertAdmin(user: AuthUser) {
     if (!isPlatformAdmin(user)) {
@@ -535,8 +621,10 @@ export class BillingSettlementsService {
     for (const settlement of open) {
       const due = settlement.dueAt!;
 
-      // Vencida: marca OVERDUE (si no lo estaba) y avisa una vez.
+      // Vencida: marca OVERDUE (si no lo estaba) y avisa una vez; después,
+      // recordatorio cada 7 días, aviso a ATAR a los 15 y bloqueo a los 30.
       if (due < now) {
+        await this.overdueFollowUps(settlement, due, now);
         if (settlement.status !== SettlementStatus.OVERDUE) {
           await this.prisma.billingSettlement.update({
             where: { id: settlement.id },

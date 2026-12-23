@@ -215,6 +215,11 @@ model Company {
    */
   taxCondition             String?
   /**
+   * Cuando ARCA confirmo el CUIT (razon social, domicilio y condicion de IVA
+   * salen de ARCA). Se borra si cambian el CUIT a mano.
+   */
+  taxVerifiedAt            DateTime?
+  /**
    * Logo de la empresa. Vive aca y no en SupplierProfile porque tambien lo
    * usan las compradoras (chat, selector de empresa, listados).
    */

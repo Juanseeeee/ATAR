@@ -228,12 +228,13 @@ const COUNTRIES: { name: string; flag: FlagName | null }[] = [
 // que en los <Link> el color del texto va en un <span> hijo.
 // Accesos del hero. El perfil viaja a /acceso, que abre el registro con ese
 // perfil preseleccionado (ver AccessPanel).
+// El vendedor entra por Proveedor (es el vendedor de una empresa proveedora):
+// dos botones claros en lugar de tres, pensado para gente poco habituada.
 // Cada perfil lleva su color (el mismo que usa su panel en la plataforma): el
 // del texto y, al pasar el mouse, el de toda la tarjeta.
 const HERO_ROLES: { label: string; hint: string; href: string; icon: IconName; color: string; fill: string }[] = [
   { label: 'Cliente', hint: 'Quiero comprar', href: '/acceso?perfil=cliente', icon: 'cart', color: 'text-[#1f5bff]', fill: 'bg-[#1f5bff] shadow-[0_18px_44px_rgba(31,91,255,0.40)]' },
-  { label: 'Vendedor', hint: 'Ingresá con la cuenta que te dio tu empresa', href: '/acceso?perfil=vendedor', icon: 'users', color: 'text-[#16a34a]', fill: 'bg-[#16a34a] shadow-[0_18px_44px_rgba(22,163,74,0.38)]' },
-  { label: 'Proveedor', hint: 'Quiero vender mis productos', href: '/acceso?perfil=proveedor', icon: 'factory', color: 'text-[#6440e8]', fill: 'bg-[#6440e8] shadow-[0_18px_44px_rgba(100,64,232,0.40)]' },
+  { label: 'Proveedor', hint: 'Quiero vender, o soy vendedor de una empresa proveedora', href: '/acceso?perfil=proveedor', icon: 'factory', color: 'text-[#6440e8]', fill: 'bg-[#6440e8] shadow-[0_18px_44px_rgba(100,64,232,0.40)]' },
 ];
 
 const primaryCta =
@@ -272,7 +273,7 @@ export default function Home() {
             </p>
 
             {/* Un acceso por perfil (glassmorphism): abre el registro con ese perfil ya elegido. */}
-            <div className="animate-fade-up mt-9 grid grid-cols-1 gap-3 [animation-delay:300ms] sm:grid-cols-3">
+            <div className="animate-fade-up mt-9 grid grid-cols-1 gap-3 [animation-delay:300ms] sm:grid-cols-2">
               {HERO_ROLES.map((role) => (
                 <Link
                   key={role.label}

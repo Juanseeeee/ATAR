@@ -16,6 +16,10 @@ function makePrismaMock() {
       update: jest.fn().mockResolvedValue({}),
     },
     billingAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    // Por defecto cada paso de seguimiento ya figura hecho.
+    followUpLog: { create: jest.fn().mockRejectedValue(new Error('P2002')) },
+    membership: { findMany: jest.fn().mockResolvedValue([{ userId: 'adm', companyId: 'atar' }]) },
+    company: { findUnique: jest.fn().mockResolvedValue({ name: 'Telas SA' }) },
   };
 }
 
@@ -34,7 +38,10 @@ const supplier = makeUser(MembershipRole.SUPPLIER);
 
 function makeService() {
   const prisma = makePrismaMock();
-  const notifications = { createForCompany: jest.fn().mockResolvedValue([]) };
+  const notifications = {
+    createForCompany: jest.fn().mockResolvedValue([]),
+    createForUsers: jest.fn().mockResolvedValue([]),
+  };
   const service = new BillingSettlementsService(
     prisma as never,
     notifications as never,
@@ -178,5 +185,57 @@ describe('BillingSettlementsService — recordatorios de vencimiento (idempotent
     );
     expect(types).toContain('BILLING_SETTLEMENT_OVERDUE');
     expect(types).toContain('BILLING_SETTLEMENT_DUE_SOON');
+  });
+});
+
+describe('BillingSettlementsService — proveedor que no paga', () => {
+  const overdue = (days: number) => ({
+    id: `s${days}`,
+    companyId: 'c1',
+    currency: 'ARS',
+    grandTotal: 1000,
+    documentNumber: `DOC-${days}`,
+    status: SettlementStatus.OVERDUE,
+    dueAt: new Date(Date.now() - days * 24 * 60 * 60 * 1000 - 60_000),
+    overdueNotifiedAt: new Date(),
+    dueSoonNotifiedAt: null,
+  });
+
+  it('a los 8 días manda el recordatorio semanal (sin avisar a ATAR)', async () => {
+    const { service, prisma, notifications } = makeService();
+    prisma.followUpLog.create.mockResolvedValue({});
+    prisma.billingSettlement.findMany.mockResolvedValueOnce([overdue(8)]);
+    await service.runDueReminders(admin);
+    expect(prisma.followUpLog.create).toHaveBeenCalledWith({ data: { key: 'settlement-overdue:s8:w1' } });
+    expect(notifications.createForCompany).toHaveBeenCalledTimes(1);
+    expect(notifications.createForUsers).not.toHaveBeenCalled();
+  });
+
+  it('a los 16 días recuerda y avisa a los administradores de ATAR', async () => {
+    const { service, prisma, notifications } = makeService();
+    prisma.followUpLog.create.mockResolvedValue({});
+    prisma.billingSettlement.findMany.mockResolvedValueOnce([overdue(16)]);
+    await service.runDueReminders(admin);
+    expect(notifications.createForCompany).toHaveBeenCalledTimes(1);
+    expect(notifications.createForUsers).toHaveBeenCalledTimes(1);
+    expect(notifications.createForUsers.mock.calls[0][0].title).toContain('Telas SA');
+  });
+
+  it('a los 31 días avisa el bloqueo de cotizaciones (y deja de recordar)', async () => {
+    const { service, prisma, notifications } = makeService();
+    prisma.followUpLog.create.mockResolvedValue({});
+    prisma.billingSettlement.findMany.mockResolvedValueOnce([overdue(31)]);
+    await service.runDueReminders(admin);
+    const titles = notifications.createForCompany.mock.calls.map((call: [{ title: string }]) => call[0].title);
+    expect(titles).toEqual(['Cotizaciones bloqueadas por deuda']);
+    expect(notifications.createForUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('no repite un paso ya hecho', async () => {
+    const { service, prisma, notifications } = makeService();
+    prisma.billingSettlement.findMany.mockResolvedValueOnce([overdue(31)]);
+    await service.runDueReminders(admin);
+    expect(notifications.createForCompany).not.toHaveBeenCalled();
+    expect(notifications.createForUsers).not.toHaveBeenCalled();
   });
 });
