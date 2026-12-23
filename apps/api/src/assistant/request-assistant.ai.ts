@@ -171,7 +171,9 @@ export class RequestAssistantAi {
     }
 
     if (response.stop_reason === 'refusal') {
-      this.logger.warn(`Claude declino el turno (${response.stop_details?.category ?? 'sin categoria'}).`);
+      const details = response.stop_details;
+      const category = details && 'category' in details ? details.category : null;
+      this.logger.warn(`Claude declino el turno (${category ?? 'sin categoria'}).`);
       throw new BadGatewayException('El asistente no pudo procesar ese mensaje. Proba contandolo de otra forma.');
     }
     if (!response.parsed_output) {
